@@ -296,6 +296,8 @@ static void fill_fallback_bg(void) {
 
 static void compose_player(void) {
     memcpy(g_fb, g_bg, SCR_W * SCR_H * 2);
+    /* Crisp top-bar VIDEOS pill button (launches VIDEO.EXE / SnurkPlayer) */
+    draw_rr(524, 22, 112, 32, 16, 79, 70, 229, 228);
 
     if (g_show_list) {
         int bg_r = g_light ? 248 : 16, bg_g = g_light ? 250 : 20, bg_b = g_light ? 252 : 30;
@@ -1043,6 +1045,7 @@ static void paint_all(H dc) {
     wcpy(cnt_lbl + cl, g_track_cnt == 1 ? u" Track" : u" Tracks", 32 - cl);
     draw_txt(g_memdc, g_fnt_tiny, 320, 40, 160, 16, cnt_lbl, c_dim, 0x25);
 
+    draw_txt(g_memdc, g_fnt_tiny, 524, 22, 112, 32, u"VIDEOS", 0x00FFFFFFu, 0x25);
     draw_txt(g_memdc, g_fnt_tiny, 648, 22, 122, 32, g_show_list ? u"NOW PLAYING" : u"PLAYLIST", c_main, 0x25);
 
     if (g_show_list) {
@@ -1141,9 +1144,15 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             F(iReleaseCapture, int(*)(void))();
             return 0;
         }
-        /* Top bar: < HOME and PLAYLIST */
+        /* Top bar: < HOME, VIDEOS, and PLAYLIST */
         if (y >= 14 && y < 62) {
             if (x >= 20 && x < 134) { audio_stop(); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0; }
+            if (x >= 520 && x < 638) {
+                audio_stop();
+                launch_app(u"\\MD\\VIDEO.EXE", u"\\Storage Card4\\KWID\\VIDEO.EXE");
+                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+                return 0;
+            }
             if (x >= 638 && x < 778) { g_show_list = !g_show_list; F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
         }
         /* Playlist Queue clicks */

@@ -1,14 +1,23 @@
-# kwid-wince-mod (v6.2)
+# kwid-wince-mod (v7.0)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
-> **Safety first:** Runs entirely from a FAT32 USB stick (`\MD\`) — never touches `\Windows`, `NK.BIN`, or stock Renault files. Every full-screen app checks `RVC WND` every 80–100 ms and hides immediately when shifting into reverse.
+> **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~32 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
 
 ## Download Ready-to-Use USB Pack
 
-**[Download `kwid-usb-pack.zip` (6.0 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+**[Download `kwid-usb-pack.zip` (7.1 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
 
-> **Upgrading from `v6.1`?** Just replace `KWIDHOME.EXE` and `PLAYER.EXE` on your FAT32 USB stick. From older versions, extract the full zip to the root of the USB stick (delete old `KWID\` first and copy your `.mp3` songs into `KWID\MUSIC\`).
+> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract `kwid-usb-pack.zip` directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
+> - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy the suite safely into `\Storage Card4\KWID\`.
+> - To return to stock MediaNav (or completely uninstall `\Storage Card4\KWID\`), run **`STOCK.EXE`**.
+
+## What's New in v7.0
+
+- **Real Video Player (`VIDEO.EXE` + `SnurkPlayer.exe` v0.3.0)** — Added a frosted-glass USB video browser (`VIDEO.EXE`, accessible via the new **`VIDEOS`** button in `PLAYER.EXE`) scanning `\MD\KWID\VIDEO\`, `\MD\VIDEO\`, `\MD\MOVIES\`, `\MD\KWID\MUSIC\`, and `\MD\`. Launches the verified open-source **[`SnurkPlayer v0.3.0`](https://github.com/m-a-x-s-e-e-l-i-g/SnurkPlayer/releases/tag/v0.3.0)** (GPL-3.0, MIPS32 WinCE 6) for **MP4 (H.264 / MPEG-4 / MPEG-2 + AAC / MP3 / FLAC), MKV, and AVI** playback with SRT subtitles, touch controls, and resume.
+  - License files included under `KWID/LICENSES/SnurkPlayer-*.txt`; matching upstream source archive: [`SnurkPlayer-source.zip` (v0.3.0)](https://github.com/m-a-x-s-e-e-l-i-g/SnurkPlayer/releases/download/v0.3.0/SnurkPlayer-source.zip).
+- **Safe Non-Bricking Installer (`INSTALL.EXE`)** — Copies the suite strictly into **`\Storage Card4\KWID\`** (checks ≥64 MB free, verifies every copied file's byte count, writes `\MD\INSTALL_LOG.TXT`). **Never overwrites `AppMain.exe`, `NK.BIN`, or any stock Renault file.**
+- **1-Tap Return to Stock & Uninstaller (`STOCK.EXE`)** — Cleanly closes KWID windows and gives two choices: **Back to Stock** (keeps installed) or **Uninstall + Back to Stock** (deletes only `\Storage Card4\KWID\` with strict path-prefix guard, logs to `\MD\UNINSTALL_LOG.TXT`), then relaunches `\Storage Card\System\AppMain.exe`.
 
 ## What's New in v6.2
 
@@ -22,12 +31,9 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 ## What's New in v6.0
 
-- **CarPlay / MBUX-Grade Apps Drawer (`KWIDHOME.EXE`)** — Replaced the boxy neon-bordered grid with a full-bleed deeply blurred atmospheric canvas, circular frosted `×` close button, and **6 sculpted glossy gradient squircle icons** with colored ambient shadows (`Music`, `Maps`, `FM Radio`, `Phone & BT`, `Files`, `Desktop`).
-- **50× Faster 360° Real-Photo White Kwid Turntable (`KWIDHOME.EXE`)** — Replaced byte-by-byte `memcpy` with 4×-unrolled 32-bit word copy and switched live drag rotation to **partial car-viewport `BitBlt`** (`482×296`, zero clock re-rasterization while spinning). Also added subtle turntable arc dots under the tires and whisper-thin glass borders.
-- **REAL Offline Road-Network Routing (`MAP.EXE` + `roads.pak`)** — Built a real OSRM-backed offline road graph (**44 nodes, 65 highway & local road corridors, 9.4 KB** — `NH-9`, `MDR-108`, `NH148B`, `SH12`, `NH-52`, `NH-44`) with on-device integer **Dijkstra shortest-path routing**. Draws glowing curved road-following routes (no longer a straight line!), shows real road distance, ETA, and highway names (e.g., `Via NH9 > MDR108`).
-- **Crisp Apple Maps Dark Tile Palette (`tiles.pak`)** — Replaced the harsh neon electric-blue wash with matte charcoal-slate land, soft teal water, warm amber-gold National Highways, and sharp white road labels (154 tiles, `Z5` All India → `Z14` Hisar city streets).
-- **Fixed Search Modal (`MAP.EXE`)** — Completely hides background speed/GPS/zoom HUD while searching (zero overlap!), adds prominent emerald **`GO`** and **`ENTER`** buttons, and auto-frames + zooms cleanly to fit both your car and destination.
-- **Polished Glass Music Player (`PLAYER.EXE`)** — Pre-blurred frosted glass stage, rounded album art, glowing circular gradient hero Play/Pause button, lush rounded gradient 18-bar equalizer, full Dark/Light text contrast sync, and **includes the `v5.1` 32-byte `g_pcm`/`g_wh` alignment fix** for WinCE `waveOutPrepareHeader` error `11` (`MMSYSERR_INVALPARAM`). Auto-hides the diagnostic line once audio plays cleanly.
+- **CarPlay / MBUX-Grade Apps Drawer (`KWIDHOME.EXE`)** — Full-bleed blurred glass drawer with circular `×` button and 6 glossy gradient squircle icons (`Music`, `Maps`, `FM Radio`, `Phone & BT`, `Files`, `Desktop`).
+- **REAL Offline Road-Network Routing (`MAP.EXE` + `roads.pak`)** — OSRM-backed offline road graph (**44 nodes, 65 highway & local road corridors, 9.4 KB**) with integer Dijkstra routing and Apple Maps Dark tiles (`tiles.pak`, 154 tiles, `Z5`–`Z14`).
+- **Polished Glass Music Player (`PLAYER.EXE`)** — Pre-blurred frosted glass stage, rounded album art, glowing Play/Pause hero circle, 18-bar equalizer, Dark/Light contrast sync, and 32-byte `g_pcm`/`g_wh` alignment.
 
 ## Previews
 
@@ -52,14 +58,20 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | File | Size | SHA-256 |
 |---|---|---|
 | `KWIDHOME.EXE` | 22,016 B | `1a7cd3a580175d7d08df3ffcb1a397a21b145474e754763415d7297e4284d3c5` |
-| `PLAYER.EXE` | 85,504 B | `82ac4d245b0db7ccb1cbb6c0add0c0dc9cb75fdaab2c2f5dd3ea070dd14a764d` |
+| `PLAYER.EXE` | 85,504 B | `6db9b360b8a03e3bdf6f0334ec9ddfe6f4398211e8e0cf0bb5e48933889c8797` |
+| `VIDEO.EXE` | 13,824 B | `c2bd81c8796172c8a86e806080a1ef0524509ef974dc9e960acf14442c39613a` |
+| `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
 | `MAP.EXE` | 50,176 B | `bd5e07b7048686de55cf342236654013bedf05513a7ef15d84c89d03a9a45926` |
+| `INSTALL.EXE` | 17,408 B | `1df6be8f1e50f28b13ee87c954f62730aabd219de6b5437db0cc745551071cbe` |
+| `STOCK.EXE` | 10,752 B | `d79be97889babb8eac0814eb295ca2ed7a8b20b5e01c934c8913a08fde448b6a` |
 | `AUDIOTST.EXE` | 15,360 B | `30797369f58163dfe0e1a38b4a47367a1cd91ecb535c9af304f7d57204e995c1` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 6,241,730 B | `89ed0cd6dbb155e2f4a810ae9a167b24ccaf9f1f9f8cacef9b651640e02e76cb` |
+| `kwid-usb-pack.zip` | 7,497,293 B | `8aa70b04be496801545ffcb4f6be3550ed4ac1d8b28f2e3012fd091110113e85` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
-- **Offline map tiles & road routing:** This unit has no Wi-Fi/4G, so map tiles (`tiles.pak`) and the road graph (`roads.pak`) are pre-cached offline (not live streaming Google Maps). Routes outside the Haryana/North India highway graph show direct bearing & distance.
+- **Original Renault/iGO maps (`\Storage Card4\NNG\`):** Encrypted/proprietary `.fbl` vector format licensed exclusively to `NNGNAVI.EXE` — cannot be loaded inside `MAP.EXE`. Tap **Stock Nav** inside `MAP.EXE` to return to the real stock Renault navigator.
+- **Audio amplifier mux:** `DEV 0` (`wavedev2_i2s.dll`, 48 kHz) opens and writes PCM cleanly, and `mixerGetNumDevs=0`, while LG's closed `MicomManager.exe` / `AppMain.exe` owns the physical speaker amplifier mute/source switch.
 - **FM Radio & Phone / BT:** Owned by LG's closed `AppMain.exe` / `Blue.exe` / `MicomManager.exe`; those tiles launch the real stock Renault apps.
+- **No `AppMain.exe` / `NK.BIN` overwrite:** Intentionally kept non-destructive to eliminate brick risk.
 - **USB phone screen mirroring / CarPlay / Android Auto:** Physically unsupported on `LAN5200WR2`'s USB-Host-only WinCE 6 hardware.
