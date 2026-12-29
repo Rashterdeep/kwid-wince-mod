@@ -717,7 +717,7 @@ static void paint_all(H dc) {
     draw_txt(g_memdc, g_fnt_lbl, 430, 422, 74, 36, u"ZOOM -", 0x00FCE37Du, 0x25);
     draw_txt(g_memdc, g_fnt_lbl, 512, 422, 74, 36, u"ZOOM +", 0x00FCE37Du, 0x25);
     draw_txt(g_memdc, g_fnt_lbl, 594, 422, 86, 36, u"LOG GPS", 0x0099D334u, 0x25);
-    draw_txt(g_memdc, g_fnt_lbl, 688, 422, 90, 36, u"iGO NAV", 0x00FCA5D8u, 0x25);
+    draw_txt(g_memdc, g_fnt_lbl, 688, 422, 90, 36, g_dest_on ? u"CLEAR" : u"STOCK", 0x00FCA5D8u, 0x25);
 
     if (g_search_mode) {
         wchar_t qw[24]; a2w(qw, g_query, 24);
@@ -797,9 +797,16 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             else if (x >= 512 && x < 586) { if (g_zidx < 4) g_zidx++; }
             else if (x >= 594 && x < 680) poll_gps(1);
             else if (x >= 688 && x < 778) {
-                /* Launch stock Renault iGO Primo turn-by-turn navigation! */
-                if (!launch_app(u"\\Storage Card4\\NNG\\nngnavi.exe", u"\\Storage Card\\System\\AppMain.exe"))
-                    wcpy(g_gps_txt, u"Stock iGO not found", 64);
+                if (g_dest_on) {
+                    /* Safe: clear active pin & route */
+                    g_dest_on = 0; g_pin_mode = 0;
+                } else {
+                    /* Safe exit to Stock Renault UI: release file handle & exit MAP.EXE first! */
+                    if (g_pak != (H)-1) { F(iCloseHandle, int(*)(H))(g_pak); g_pak = (H)-1; }
+                    launch_app(u"\\Storage Card\\System\\AppMain.exe", 0);
+                    g_running = 0; F(iPostQuitMessage, void(*)(int))(0);
+                    return 0;
+                }
             }
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;

@@ -41,8 +41,10 @@ Extract directly to the **root** of your FAT32 USB stick:
 | File | Size | SHA-256 |
 |---|---|---|
 | `KWIDHOME.EXE` | 17,408 B | `19004f8daaf45cae5584938b526b8b84fcb3b1e9f6b09201c86ced252949a6c2` |
-| `PLAYER.EXE` | 93,184 B | `0f8caf270584bdfa65a37c3ea17eedaadebf5daa77bd542fae77312be31891c1` |
-| `MAP.EXE` | 43,008 B | `eb04ac5e046b0a003365443c49e345df709ce18bbd3548a66fe17a6934b1e4a0` |
+| `PLAYER.EXE` | 95,744 B | `1299cf91d734ab9228d43857df0d4a22ee58bbc3b2f7b42828a00c3e09961470` |
+| `MAP.EXE` | 42,496 B | `8cf17e13da273a4ca8f2ec16aa7d05adec11dd9d01b6beeb9a91a318dd059427` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 9,007,573 B | `99cc5736c756bd452df3a9376404474f0e25c319a7611d7d8646b313646c7867` |
+| `kwid-usb-pack.zip` | 9,008,275 B | `b39a66eecc429ae81df625c366bf63ead7382ad5f8c99087796e93015fe6bef9` |
+
+*(v4.1 hotfix: fixed `MAP.EXE` black-screen freeze by replacing the unsafe `nngnavi.exe` launch with safe `CLEAR` / `STOCK`, restored unconditional `\MD\AUDIO_LOG.TXT` logging in `PLAYER.EXE`, and added a live on-screen `waveOut` diagnostic line.)*

@@ -679,6 +679,27 @@ static int mp3_decode_into(short *dst_pcm, int max_shorts, MP3FrameInfo *fi_out)
     return written;
 }
 
+static wchar_t g_diag_line[80];
+static U g_d_devs = 0, g_d_open = 99, g_d_vol = 99, g_d_wr = 99, g_d_pk = 0, g_d_am = 0;
+
+static void refresh_diag_line(void) {
+    /* Compact on-screen status: d=1 o=0 v=0 w=0 pk=18420 AM=0 */
+    int p = 0; wchar_t num[16];
+    const wchar_t *k1 = u"d="; while (*k1) g_diag_line[p++] = *k1++;
+    fmt_u_w(num, g_d_devs); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    const wchar_t *k2 = u" o="; while (*k2) g_diag_line[p++] = *k2++;
+    fmt_u_w(num, g_d_open); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    const wchar_t *k3 = u" v="; while (*k3) g_diag_line[p++] = *k3++;
+    fmt_u_w(num, g_d_vol); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    const wchar_t *k4 = u" w="; while (*k4) g_diag_line[p++] = *k4++;
+    fmt_u_w(num, g_d_wr); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    const wchar_t *k5 = u" pk="; while (*k5) g_diag_line[p++] = *k5++;
+    fmt_u_w(num, g_d_pk); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    const wchar_t *k6 = u" AM="; while (*k6) g_diag_line[p++] = *k6++;
+    fmt_u_w(num, g_d_am); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    g_diag_line[p] = 0;
+}
+
 static void submit_buf(int idx, int bytes) {
     if (bytes <= 0 || !g_hwo) return;
     if (g_hdr_prep[idx]) {
@@ -691,8 +712,26 @@ static void submit_buf(int idx, int bytes) {
     U rc = F(iwaveOutPrepareHeader, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
     if (rc == 0) {
         g_hdr_prep[idx] = 1;
-        F(iwaveOutWrite, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
+        U wrc = F(iwaveOutWrite, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
+        int peak = 0;
+        for (int k = 0; k < bytes / 2; k++) {
+            int s = g_pcm[idx][k]; if (s < 0) s = -s;
+            if (s > peak) peak = s;
+        }
+        if (idx == 0 || (U)peak > g_d_pk) {
+            g_d_wr = wrc;
+            if ((U)peak > g_d_pk) g_d_pk = (U)peak;
+            refresh_diag_line();
+            if (idx == 0) {
+                log_audio("buf0 write_rc", wrc);
+                log_audio("buf0 pcm_peak", (U)peak);
+            }
+        }
         update_viz_from_pcm(g_pcm[idx], bytes / 2);
+    } else if (idx == 0) {
+        g_d_wr = rc;
+        refresh_diag_line();
+        log_audio("buf0 prepare_rc", rc);
     }
 }
 
@@ -716,6 +755,13 @@ static void feed_buffer(int idx) {
 
 static int open_waveout(U rate, int chans, int bits) {
     U devs = F(iwaveOutGetNumDevs, U(*)(void))();
+    g_d_devs = devs;
+    g_d_am = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"ULC LAUNCHER", 0) != 0) ? 1u : 0u;
+    log_audio("waveOutGetNumDevs", devs);
+    log_audio("AppMain_ULC_running", g_d_am);
+    log_audio("rate_hz", rate);
+    log_audio("chans", (U)chans);
+
     WAVEFORMATEX wfx;
     memset(&wfx, 0, sizeof(wfx));
     wfx.wFormatTag = 1;
@@ -731,17 +777,27 @@ static int open_waveout(U rate, int chans, int bits) {
     U rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(
         &g_hwo, 0xFFFFFFFFu /* WAVE_MAPPER */, &wfx, 0, 0, 0
     );
+    log_audio("waveOutOpen WAVE_MAPPER", rc);
     if (rc != 0 && devs > 0) {
-        /* Try device 0 explicitly! */
         rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(&g_hwo, 0, &wfx, 0, 0, 0);
+        log_audio("waveOutOpen dev0", rc);
     }
+    if (rc != 0 && devs > 1) {
+        rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(&g_hwo, 1, &wfx, 0, 0, 0);
+        log_audio("waveOutOpen dev1", rc);
+    }
+    g_d_open = rc;
     if (rc != 0) {
-        log_audio("waveOutOpen failed", rc);
+        refresh_diag_line();
         wcpy(g_sub_msg, u"waveOutOpen err ", 96);
         int l = wlen(g_sub_msg);
         fmt_u_w(g_sub_msg + l, rc);
         return 0;
     }
+    U vrc = F(iwaveOutSetVolume, U(*)(H, U))(g_hwo, 0xFFFFFFFFu);
+    g_d_vol = vrc;
+    log_audio("waveOutSetVolume MAX", vrc);
+    refresh_diag_line();
     apply_volume();
     return 1;
 }
@@ -1024,7 +1080,8 @@ static void paint_all(H dc) {
         draw_txt(g_memdc, g_fnt_artist, 68, 214, 340, 26,
             g_track_cnt ? (g_cur_is_mp3 ? u"USB MP3  (Helix)" : u"USB WAV  (PCM)") : u"Add .MP3 or .WAV to USB",
             0x00F9E867u, 0x24);
-        draw_txt(g_memdc, g_fnt_sub, 68, 246, 340, 24, g_sub_msg, 0x00E1D5CBu, 0x24);
+        draw_txt(g_memdc, g_fnt_sub, 68, 246, 340, 22, g_sub_msg, 0x00E1D5CBu, 0x24);
+        draw_txt(g_memdc, g_fnt_tiny, 68, 270, 340, 18, g_diag_line, 0x0099D334u, 0x24);
 
         /* Elapsed / total time */
         U tot_s = 0, cur_s = 0;
@@ -1195,6 +1252,8 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     scan_dir_rec(u"\\MD\\KWID\\MUSIC", 2);
     scan_dir_rec(u"\\MD\\MUSIC", 2);
     scan_dir_rec(u"\\MD", 2);
+    log_audio("PLAYER_START tracks", (U)g_track_cnt);
+    refresh_diag_line();
 
     if (g_track_cnt == 0) {
         wcpy(g_sub_msg, u"Copy .MP3 or .WAV songs onto USB stick", 96);
