@@ -1,4 +1,4 @@
-# kwid-wince-mod (v6.1)
+# kwid-wince-mod (v6.2)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
@@ -8,7 +8,12 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 **[Download `kwid-usb-pack.zip` (6.0 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
 
-> **Upgrading from an older version?** Delete the old `KWID\` folder on your FAT32 USB stick first, then extract `kwid-usb-pack.zip` directly to the **root** of the USB stick and copy your `.mp3` songs into `KWID\MUSIC\`. (If upgrading from `v6.0`, you can also just overwrite `MAP.EXE` and `KWID\spin_*.raw`.)
+> **Upgrading from `v6.1`?** Just replace `KWIDHOME.EXE` and `PLAYER.EXE` on your FAT32 USB stick. From older versions, extract the full zip to the root of the USB stick (delete old `KWID\` first and copy your `.mp3` songs into `KWID\MUSIC\`).
+
+## What's New in v6.2
+
+- **Live GPS Dashboard Card (`KWIDHOME.EXE`)** — Replaced the static car/location/WinCE/theme text inside the right glass card with a real **Speedometer (`km/h` from `COM4:`)**, **satellite lock count (`GPS: 9 Sats`)**, **compass heading + session Trip odometer (tap card to reset)**, and **live USB free space (`GetDiskFreeSpaceExW` on `\MD\`)**. Opens/closes `COM4:` non-blocking per poll and automatically yields while `MAP.EXE` is open.
+- **Primary I2S Device Priority (`PLAYER.EXE`)** — Reordered `waveOutOpen` to open **`DEV 0`** (`wavedev2_i2s.dll`, MediaNav's native 48 kHz speaker driver) first before falling back to `WAVE_MAPPER` / `DEV 1` (`wavedev2_i2s2.dll`, 8 kHz mono BT HFP channel). Keeps `g_pcm` / `g_wh` 32-byte aligned (`mod32=0`).
 
 ## What's New in v6.1
 
@@ -46,13 +51,13 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `KWIDHOME.EXE` | 17,408 B | `66dc422d760666ab43bb3dc14d6068b5e44c1ba18ea90acc169fbada0e70abd1` |
-| `PLAYER.EXE` | 85,504 B | `4fcc22392f18a2aacd3cad1d72a06b15d0469f8927c7d38f377b35111c05f816` |
+| `KWIDHOME.EXE` | 22,016 B | `1a7cd3a580175d7d08df3ffcb1a397a21b145474e754763415d7297e4284d3c5` |
+| `PLAYER.EXE` | 85,504 B | `82ac4d245b0db7ccb1cbb6c0add0c0dc9cb75fdaab2c2f5dd3ea070dd14a764d` |
 | `MAP.EXE` | 50,176 B | `bd5e07b7048686de55cf342236654013bedf05513a7ef15d84c89d03a9a45926` |
 | `AUDIOTST.EXE` | 15,360 B | `30797369f58163dfe0e1a38b4a47367a1cd91ecb535c9af304f7d57204e995c1` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 6,239,167 B | `ed09214005983721eedf763504e1993953b03ef5a4ba31c37b471264f8639b0d` |
+| `kwid-usb-pack.zip` | 6,241,730 B | `89ed0cd6dbb155e2f4a810ae9a167b24ccaf9f1f9f8cacef9b651640e02e76cb` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Offline map tiles & road routing:** This unit has no Wi-Fi/4G, so map tiles (`tiles.pak`) and the road graph (`roads.pak`) are pre-cached offline (not live streaming Google Maps). Routes outside the Haryana/North India highway graph show direct bearing & distance.

@@ -31,6 +31,11 @@ enum {
     iCreateProcessW,
     iGetLocalTime,
     iGlobalMemoryStatus,
+    iGetDiskFreeSpaceExW,
+    iGetCommState,
+    iSetCommState,
+    iSetCommTimeouts,
+    iGetTickCount,
     iFindWindowW,
     iIsWindowVisible,
     iRegisterClassW,
@@ -98,6 +103,12 @@ typedef struct {
     u8 italic, underline, strikeout, charset, out_prec, clip_prec, quality, pitch;
     wchar_t face[32];
 } LOGFONTW;
+typedef unsigned long long U64;
+typedef struct { U read_interval, read_mult, read_const, write_mult, write_const; } COMMTIMEOUTS;
+typedef struct {
+    U DCBlength, BaudRate, flags; u16 wReserved, XonLim, XoffLim;
+    u8 ByteSize, Parity, StopBits; char XonChar, XoffChar, ErrorChar, EofChar, EvtChar; u16 wReserved1;
+} DCB;
 typedef struct { H proc, thread; U pid, tid; } PROCINFO;
 
 #define SCR_W 800
@@ -108,13 +119,17 @@ enum { MODE_HOME = 0, MODE_APPS = 1 };
 
 static H g_hwnd, g_memdc, g_bmp;
 static u16 *g_dib;
-static H g_fnt_clock, g_fnt_label, g_fnt_card, g_fnt_title, g_fnt_sub, g_fnt_tiny;
+static H g_fnt_clock, g_fnt_spd, g_fnt_label, g_fnt_card, g_fnt_title, g_fnt_sub, g_fnt_tiny;
 static int g_hidden_rvc, g_running = 1;
 static int g_mode = MODE_HOME;
 static int g_light = 0;         /* 0 = Dark Mode, 1 = Light Mode */
 static int g_angle = 2;         /* Start on gorgeous front-right 3/4 hero angle! */
 static int g_drag_x = 0, g_drag_acc = 0, g_dragging = 0, g_moved = 0;
 static int g_clock_12h = 1, g_tz_off_min = 0;
+
+/* Live cockpit telemetry (COM4: GPS + USB free space + RAM free) */
+static int g_has_fix = 0, g_spd_kmh = 0, g_sats = 0, g_hdg = -1, g_baud_found = 0;
+static U g_trip_m = 0, g_last_gps_tick = 0, g_usb_free_mb = 0, g_usb_ok = 0, g_ram_free_mb = 0;
 
 /* ALL 10 real-photo 360° frames of the active theme cached right in RAM (7.68 MB of 203 MB free!) */
 static u16 g_spin[NUM_SPIN][SCR_W * SCR_H];
@@ -308,6 +323,111 @@ static void spin_blit_car(H h) {
     }
 }
 
+static int p_int(const char *s, int n) {
+    int v = 0; for (int i = 0; i < n && s[i] >= '0' && s[i] <= '9'; i++) v = v * 10 + (s[i] - '0'); return v;
+}
+
+static void parse_nmea(const char *line) {
+    const char *f[16]; int nf = 0; f[nf++] = line;
+    for (const char *p = line; *p && nf < 16; p++) {
+        if (*p == ',') f[nf++] = p + 1;
+        if (*p == '*' || *p == '\r' || *p == '\n') break;
+    }
+    if (line[0] == '$' && line[3] == 'R' && line[4] == 'M' && line[5] == 'C' && nf >= 9 && f[2][0] == 'A') {
+        U now = F(iGetTickCount, U(*)(void))();
+        /* Parse knots (integer + tenths) -> km/h via 1.852 without floats */
+        const char *k = f[7];
+        int kn_i = 0, kn_t = 0;
+        while (*k >= '0' && *k <= '9') { kn_i = kn_i * 10 + (*k - '0'); k++; }
+        if (*k == '.' && k[1] >= '0' && k[1] <= '9') kn_t = k[1] - '0';
+        int spd = ((kn_i * 10 + kn_t) * 1852 + 5000) / 10000;
+        if (spd < 0) spd = 0;
+        if (spd > 240) spd = 240;
+        if (g_has_fix && g_last_gps_tick > 0 && now > g_last_gps_tick) {
+            U dt_ms = now - g_last_gps_tick;
+            if (dt_ms < 10000u && spd >= 2) {
+                /* distance_m = spd_kmh * dt_ms / 3600 */
+                g_trip_m += ((U)spd * dt_ms) / 3600u;
+            }
+        }
+        g_has_fix = 1;
+        g_spd_kmh = spd;
+        g_last_gps_tick = now;
+        if (f[8][0] >= '0' && f[8][0] <= '9') g_hdg = p_int(f[8], 3);
+    } else if (line[0] == '$' && line[3] == 'G' && line[4] == 'G' && line[5] == 'A' && nf >= 8) {
+        g_sats = p_int(f[7], 2);
+        if (f[6][0] >= '1' && f[6][0] <= '2') g_has_fix = 1;
+    }
+}
+
+static void poll_gps(void) {
+    /* Never contend with MAP.EXE while it is running */
+    H mapw = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"KwidMapV6", 0);
+    if (mapw) return;
+    static const U bauds[3] = { 9600, 38400, 115200 };
+    static int probe_i = 0;
+    char buf[512];
+    U b = g_baud_found ? (U)g_baud_found : bauds[probe_i];
+    if (!g_baud_found) probe_i = (probe_i + 1) % 3;
+    H h = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"COM4:", 0x80000000u, 0, 0, 3, 0, 0);
+    if (h == (H)-1) return;
+    DCB dcb; memset(&dcb, 0, sizeof(dcb)); dcb.DCBlength = sizeof(dcb);
+    if (F(iGetCommState, int(*)(H, DCB *))(h, &dcb)) {
+        dcb.BaudRate = b; dcb.ByteSize = 8;
+        F(iSetCommState, int(*)(H, DCB *))(h, &dcb);
+    }
+    COMMTIMEOUTS to = { 40, 0, 100u, 0, 60 };
+    F(iSetCommTimeouts, int(*)(H, COMMTIMEOUTS *))(h, &to);
+    U got = 0; memset(buf, 0, sizeof(buf));
+    F(iReadFile, int(*)(H, void *, U, U *, void *))(h, buf, sizeof(buf) - 1, &got, 0);
+    F(iCloseHandle, int(*)(H))(h);
+    if (got > 0) {
+        char *p = buf;
+        while (*p) {
+            while (*p && *p != '$') p++;
+            if (*p == '$') { g_baud_found = (int)b; parse_nmea(p); while (*p && *p != '\n') p++; }
+        }
+    }
+}
+
+static void poll_storage(void) {
+    U64 avail = 0, total = 0, freeb = 0;
+    int ok = F(iGetDiskFreeSpaceExW, int(*)(const wchar_t *, U64 *, U64 *, U64 *))(
+        u"\\MD\\", &avail, &total, &freeb
+    );
+    if (ok && total > 0) {
+        g_usb_ok = 1;
+        g_usb_free_mb = (U)(avail >> 20);
+    } else {
+        g_usb_ok = 0;
+    }
+    MEMSTAT ms; memset(&ms, 0, sizeof(ms)); ms.length = sizeof(ms);
+    F(iGlobalMemoryStatus, void(*)(MEMSTAT *))(&ms);
+    g_ram_free_mb = ms.avail_phys >> 20;
+}
+
+static const wchar_t *hdg_dir(int deg) {
+    static const wchar_t *dirs[8] = { u"N", u"NE", u"E", u"SE", u"S", u"SW", u"W", u"NW" };
+    if (deg < 0) return u"--";
+    return dirs[((deg + 22) % 360) / 45];
+}
+
+static void draw_vline_alpha(int x, int y0, int y1, int r, int g, int b, int a) {
+    if (x < 0 || x >= SCR_W) return;
+    int ia = 255 - a;
+    for (int y = y0; y <= y1; y++) {
+        if (y < 0 || y >= SCR_H) continue;
+        u16 p = g_dib[y * SCR_W + x];
+        int pr = ((p >> 11) & 0x1F) * 255 / 31;
+        int pg = ((p >> 5) & 0x3F) * 255 / 63;
+        int pb = (p & 0x1F) * 255 / 31;
+        int nr = (r * a + pr * ia) / 255;
+        int ng = (g * a + pg * ia) / 255;
+        int nb = (b * a + pb * ia) / 255;
+        g_dib[y * SCR_W + x] = (u16)(((nr & 0xF8) << 8) | ((ng & 0xFC) << 3) | (nb >> 3));
+    }
+}
+
 static void paint_all(H dc) {
     if (g_mode == MODE_APPS) memcpy(g_dib, g_apps_bg, SCR_W * SCR_H * 2);
     else memcpy(g_dib, g_spin[g_angle], SCR_W * SCR_H * 2);
@@ -317,6 +437,7 @@ static void paint_all(H dc) {
     U c_main = g_light ? 0x00241810u : 0x00FFFFFFu;
     U c_sub  = g_light ? 0x00645040u : 0x00B8C2CCu;
     U c_acc  = g_light ? 0x00EB6325u : 0x0072B8F0u;
+    U c_ok   = g_light ? 0x00699605u : 0x0099D334u; /* Emerald BGR (#059669 / #34D399) */
 
     if (g_mode == MODE_APPS) {
         draw_txt(g_memdc, g_fnt_card, 48, 30, 260, 32, u"Apps", c_main, 0x24);
@@ -371,9 +492,71 @@ static void paint_all(H dc) {
     draw_txt(g_memdc, g_fnt_label, 718, 102, 68, 44, u"RXT\n1.0L", c_acc, 0x04);
     draw_txt(g_memdc, g_fnt_sub,   468, 158, 228, 24, dbuf, c_sub, 0x26);
 
-    draw_txt(g_memdc, g_fnt_card, 512, 214, 246, 26, g_card_title, c_main, 0x24);
-    draw_txt(g_memdc, g_fnt_sub,  512, 244, 246, 20, g_card_sub1,  c_sub,  0x24);
-    draw_txt(g_memdc, g_fnt_sub,  512, 266, 246, 20, g_card_sub2,  c_acc,  0x24);
+    /* Right glass card (490,198..778,308): Live GPS Speedometer + Sats/Trip/USB Dashboard */
+    wchar_t spd_s[12];
+    if (g_has_fix) fmt_u(spd_s, (U)g_spd_kmh);
+    else wcpy(spd_s, u"--", 12);
+    draw_txt(g_memdc, g_fnt_spd,   498, 212, 108, 48, spd_s, c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny,  498, 263, 108, 20, u"km/h", c_acc,  0x25);
+
+    if (g_light) draw_vline_alpha(612, 220, 286, 30, 41, 59, 48);
+    else         draw_vline_alpha(612, 220, 286, 255, 240, 224, 56);
+
+    /* Row 1: GPS lock & satellite count */
+    wchar_t gps_l[32]; int gp = 0;
+    if (g_has_fix) {
+        const wchar_t *pre = u"GPS: "; while (*pre) gps_l[gp++] = *pre++;
+        wchar_t sn[8]; fmt_u(sn, (U)g_sats); for (int i = 0; sn[i]; i++) gps_l[gp++] = sn[i];
+        const wchar_t *suf = u" Sats"; while (*suf) gps_l[gp++] = *suf++;
+        gps_l[gp] = 0;
+    } else if (g_sats > 0) {
+        const wchar_t *pre = u"Locking: "; while (*pre) gps_l[gp++] = *pre++;
+        wchar_t sn[8]; fmt_u(sn, (U)g_sats); for (int i = 0; sn[i]; i++) gps_l[gp++] = sn[i];
+        const wchar_t *suf = u" Sats"; while (*suf) gps_l[gp++] = *suf++;
+        gps_l[gp] = 0;
+    } else {
+        wcpy(gps_l, u"GPS: Searching", 32);
+    }
+    draw_txt(g_memdc, g_fnt_sub, 626, 215, 142, 22, gps_l, g_has_fix ? c_ok : c_sub, 0x24);
+
+    /* Row 2: Heading + Trip odometer (tap card to reset trip) */
+    wchar_t trip_l[32]; int tp = 0;
+    U t_km = g_trip_m / 1000u;
+    U t_d  = (g_trip_m % 1000u) / 100u;
+    if (g_has_fix && g_hdg >= 0) {
+        const wchar_t *d = hdg_dir(g_hdg); while (*d) trip_l[tp++] = *d++;
+        const wchar_t *sp = u"  -  "; while (*sp) trip_l[tp++] = *sp++;
+    } else {
+        const wchar_t *pre = u"Trip: "; while (*pre) trip_l[tp++] = *pre++;
+    }
+    wchar_t kn[10]; fmt_u(kn, t_km); for (int i = 0; kn[i]; i++) trip_l[tp++] = kn[i];
+    trip_l[tp++] = '.'; trip_l[tp++] = (wchar_t)('0' + t_d);
+    const wchar_t *km_u = u" km"; while (*km_u) trip_l[tp++] = *km_u++;
+    trip_l[tp] = 0;
+    draw_txt(g_memdc, g_fnt_sub, 626, 242, 142, 22, trip_l, c_main, 0x24);
+
+    /* Row 3: Real USB free space (or RAM free fallback) */
+    wchar_t sto_l[32]; int sp2 = 0;
+    if (g_usb_ok) {
+        const wchar_t *pre = u"USB: "; while (*pre) sto_l[sp2++] = *pre++;
+        if (g_usb_free_mb >= 1024u) {
+            U gb = g_usb_free_mb / 1024u;
+            U gd = ((g_usb_free_mb % 1024u) * 10u) / 1024u;
+            wchar_t gn[8]; fmt_u(gn, gb); for (int i = 0; gn[i]; i++) sto_l[sp2++] = gn[i];
+            sto_l[sp2++] = '.'; sto_l[sp2++] = (wchar_t)('0' + gd);
+            const wchar_t *su = u" GB free"; while (*su) sto_l[sp2++] = *su++;
+        } else {
+            wchar_t mn2[8]; fmt_u(mn2, g_usb_free_mb); for (int i = 0; mn2[i]; i++) sto_l[sp2++] = mn2[i];
+            const wchar_t *su = u" MB free"; while (*su) sto_l[sp2++] = *su++;
+        }
+        sto_l[sp2] = 0;
+    } else {
+        const wchar_t *pre = u"RAM: "; while (*pre) sto_l[sp2++] = *pre++;
+        wchar_t mn2[8]; fmt_u(mn2, g_ram_free_mb); for (int i = 0; mn2[i]; i++) sto_l[sp2++] = mn2[i];
+        const wchar_t *su = u" MB free"; while (*su) sto_l[sp2++] = *su++;
+        sto_l[sp2] = 0;
+    }
+    draw_txt(g_memdc, g_fnt_sub, 626, 269, 142, 22, sto_l, c_sub, 0x24);
 
     draw_txt(g_memdc, g_fnt_tiny,  114, 376, 170, 16, u"USB / Media Player", c_sub, 0x24);
     draw_txt(g_memdc, g_fnt_title, 114, 396, 166, 22, g_now_title, c_main, 0x24);
@@ -476,6 +659,12 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;
         }
+        /* Tap right telemetry card to reset Trip odometer */
+        if (x >= 490 && x < 778 && y >= 198 && y < 308) {
+            g_trip_m = 0;
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            return 0;
+        }
         /* Bottom dock */
         if (y >= 358 && y < 456) {
             if (x >= 22 && x < 478) launch_app(u"\\MD\\PLAYER.EXE", u"\\Storage Card4\\KWID\\PLAYER.EXE");
@@ -500,11 +689,15 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(h, 0, 0, 0, SCR_W, SCR_H, 0x40u);
             g_hidden_rvc = 0;
         }
-        static int tick;
-        if (!g_hidden_rvc && !g_dragging && ++tick >= 20) {
-            tick = 0;
-            read_now_playing();
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+        static int tick, stor_tick;
+        if (!g_hidden_rvc && !g_dragging && g_mode == MODE_HOME) {
+            if (++tick >= 10) { /* Every 1.0 s: live GPS speed/sats/trip */
+                tick = 0;
+                poll_gps();
+                read_now_playing();
+                if (++stor_tick >= 10) { stor_tick = 0; poll_storage(); }
+                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            }
         }
         return 0;
     }
@@ -521,15 +714,16 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     memset(__bss_start, 0, (U)(__bss_end - __bss_start));
     g_angle = 2; /* Front-Right 3/4 hero angle */
 
-    wcpy(g_card_title, u"Kwid 1.0 RXT White", 48);
-    wcpy(g_card_sub1,  u"Hisar, Haryana  -  WinCE 6.0", 48);
-    wcpy(g_card_sub2,  u"Drag car 360\u00B0  -  Sun/Moon theme", 48);
+    wcpy(g_card_title, u"", 48);
+    wcpy(g_card_sub1,  u"", 48);
+    wcpy(g_card_sub2,  u"", 48);
     wcpy(g_now_title,  u"USB Music & Video", 48);
     wcpy(g_now_sub,    u"Tap to play MP3 / WAV", 48);
 
     load_theme();
     parse_ini();
     read_now_playing();
+    poll_storage();
     load_all_theme_frames();
 
     H sdc = F(iGetDC, H(*)(H))(0);
@@ -543,6 +737,7 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     F(iSelectObject, H(*)(H, H))(g_memdc, g_bmp);
 
     g_fnt_clock = make_font(74, 400);
+    g_fnt_spd   = make_font(42, 600);
     g_fnt_label = make_font(17, 700);
     g_fnt_card  = make_font(20, 600);
     g_fnt_title = make_font(16, 700);
@@ -572,6 +767,7 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
 
     F(iKillTimer, int(*)(H, U))(g_hwnd, 1);
     F(iDeleteObject, int(*)(H))(g_fnt_clock);
+    F(iDeleteObject, int(*)(H))(g_fnt_spd);
     F(iDeleteObject, int(*)(H))(g_fnt_label);
     F(iDeleteObject, int(*)(H))(g_fnt_card);
     F(iDeleteObject, int(*)(H))(g_fnt_title);

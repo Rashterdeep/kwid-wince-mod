@@ -752,13 +752,16 @@ static int open_waveout(U rate, int chans, int bits) {
     g_chans = chans;
     g_byte_rate = wfx.nAvgBytesPerSec;
 
-    U rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(
-        &g_hwo, 0xFFFFFFFFu /* WAVE_MAPPER */, &wfx, 0, 0, 0
-    );
-    log_audio("waveOutOpen WAVE_MAPPER", rc);
-    if (rc != 0 && devs > 0) {
+    U rc = 1;
+    if (devs > 0) {
         rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(&g_hwo, 0, &wfx, 0, 0, 0);
         log_audio("waveOutOpen dev0", rc);
+    }
+    if (rc != 0) {
+        rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(
+            &g_hwo, 0xFFFFFFFFu /* WAVE_MAPPER */, &wfx, 0, 0, 0
+        );
+        log_audio("waveOutOpen WAVE_MAPPER", rc);
     }
     if (rc != 0 && devs > 1) {
         rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(&g_hwo, 1, &wfx, 0, 0, 0);
