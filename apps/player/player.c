@@ -1051,7 +1051,7 @@ static void paint_all(H dc) {
 
     /* Bottom pill dock */
     draw_txt(g_memdc, g_fnt_tiny, 188, 424, 108, 40, u"Maps",       0x00CBD5E1u, 0x25);
-    draw_txt(g_memdc, g_fnt_tiny, 296, 424, 100, 40, u"3D Car",     0x00CBD5E1u, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 296, 424, 100, 40, u"Radio / BT", 0x00CBD5E1u, 0x25);
     draw_txt(g_memdc, g_fnt_tiny, 400, 424, 96,  40, u"Music",      0x00FFFFFFu, 0x25);
     draw_txt(g_memdc, g_fnt_tiny, 500, 424, 110, 40, u"Home",       0x00CBD5E1u, 0x25);
 
@@ -1130,7 +1130,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         /* Bottom dock */
         if (y >= 420 && y < 470) {
             if (x >= 184 && x < 296) { audio_stop(); launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE"); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
-            else if (x >= 296 && x < 400) { audio_stop(); launch_app(u"\\MD\\CAR3D.EXE", u"\\Storage Card4\\KWID\\CAR3D.EXE"); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
+            else if (x >= 296 && x < 400) { audio_stop(); launch_app(u"\\Storage Card\\System\\AppMain.exe", 0); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
             else if (x >= 496 && x < 620) { audio_stop(); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
         }
         return 0;
@@ -1179,8 +1179,13 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_rng = 1234567;
     for (int i = 0; i < NUM_BARS; i++) g_bars[i] = 6;
 
-    H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\MD\\KWID\\player_bg.raw", 0x80000000u, 1, 0, 3, 0, 0);
-    if (f == (H)-1) f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\Storage Card4\\KWID\\player_bg.raw", 0x80000000u, 1, 0, 3, 0, 0);
+    char tc = '0';
+    H tf = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\MD\\KWID\\theme.txt", 0x80000000u, 1, 0, 3, 0, 0);
+    if (tf != (H)-1) { U tg = 0; F(iReadFile, int(*)(H, void *, U, U *, void *))(tf, &tc, 1, &tg, 0); F(iCloseHandle, int(*)(H))(tf); }
+    const wchar_t *p1 = (tc == '1') ? u"\\MD\\KWID\\player_light.raw" : u"\\MD\\KWID\\player_dark.raw";
+    const wchar_t *p2 = (tc == '1') ? u"\\Storage Card4\\KWID\\player_light.raw" : u"\\Storage Card4\\KWID\\player_dark.raw";
+    H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(p1, 0x80000000u, 1, 0, 3, 0, 0);
+    if (f == (H)-1) f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(p2, 0x80000000u, 1, 0, 3, 0, 0);
     if (f != (H)-1) {
         U got = 0; F(iReadFile, int(*)(H, void *, U, U *, void *))(f, g_bg, SCR_W * SCR_H * 2, &got, 0);
         F(iCloseHandle, int(*)(H))(f);

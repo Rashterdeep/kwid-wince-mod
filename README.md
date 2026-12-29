@@ -1,55 +1,48 @@
-# kwid-wince-mod (v3.0)
+# kwid-wince-mod (v4.0)
 
-Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite built natively for the **Renault Kwid MediaNav Evolution (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
+Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
-> **Safety first:** Everything runs **from a FAT32 USB stick (`\MD\`)** — nothing modifies `\Windows`, `NK.BIN`, or stock Renault files. Every full-screen app checks `RVC WND` every 50–100 ms and hides immediately when shifting into reverse.
+> **Safety first:** Runs entirely from a FAT32 USB stick (`\MD\`) — never touches `\Windows`, `NK.BIN`, or stock Renault files. Every full-screen app checks `RVC WND` every 80–100 ms and hides immediately when shifting into reverse.
 
 ## Download Ready-to-Use USB Pack
 
-**[Download `kwid-usb-pack.zip` (5.9 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+**[Download `kwid-usb-pack.zip` (8.6 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
 
-Extract the contents directly to the **root** of a FAT32 USB drive:
+Extract directly to the **root** of your FAT32 USB stick:
 - `mcmtest_activate_4nng.ini` (0-byte unlock file for WinCE desktop access)
-- `KWIDHOME.EXE`, `CAR3D.EXE`, `PLAYER.EXE`, `MAP.EXE`, `HELLO.EXE`, `PROBE.EXE`
-- `KWID\` (`home_bg.raw`, `player_bg.raw`, `art.raw`, `home.ini`, `MUSIC\`, `MAP\tiles.pak`)
+- `KWIDHOME.EXE`, `PLAYER.EXE`, `MAP.EXE`, `HELLO.EXE`, `PROBE.EXE`
+- `KWID\` (`home_dark_0..3.raw`, `home_light_0..3.raw`, `apps_dark.raw`, `apps_light.raw`, `player_dark.raw`, `player_light.raw`, `art.raw`, `home.ini`, `MUSIC\`, `MAP\tiles.pak`)
 
-## What's New in v3.0 (Built From Real In-Car Testing)
+## What's New in v4.0
 
-1. **Zero Flicker Across Every App** — All pixel graphics, overlays, and WinCE GDI `DrawTextW` text are rendered into an offscreen DIB backbuffer (`g_memdc`) and presented with one atomic `BitBlt` (`WM_ERASEBKGND` returns `1`).
-2. **Real-Time Interactive 3D Renault Kwid (`CAR3D.EXE`)** — Replaced the old 4-photo slideshow with a true **fixed-point software 3D engine** (`1,927` vertices, `1,794` triangles, 16-bit Z-buffer, metallic + glass specular lighting). Drag 360° with inertia momentum, tap 5 paint swatches (Bronze, Blue, Red, Silver, White), toggle LED DRLs/headlights & taillights, toggle wireframe blueprint mode, auto-spin, and zoom `-/+`.
-3. **Real MP3 + WAV Music Player (`PLAYER.EXE`)** — Embedded **Helix fixed-point MP3 decoder** (`apps/player/libhelix-mp3`, RPSL/RCSL license included) alongside PCM `.WAV` streaming. Recursively scans `\MD\KWID\MUSIC`, `\MD\MUSIC`, and `\MD\` (depth 2). Working Play/Pause, Prev/Next, **tap/drag Seek bar**, Volume `-/+`, Shuffle, interactive **Playlist queue drawer**, audio-reactive 18-bar visualizer, and automatic error logging to `\MD\AUDIO_LOG.TXT` if audio routing fails.
-4. **Real Multi-Zoom Dark-Mode Navigation Map (`MAP.EXE`)** — Replaced the static cartoon India outline with **107 real ArcGIS World Street Map tiles** graded into a midnight-blue + cyan-highway night navigation theme (`dist/KWID/MAP/tiles.pak`). Four zoom levels (`Z5` All India → `Z7` North India → `Z10` Delhi NCR → `Z12` Street View centered on Delhi/NCR where `COM4:` locked 9 satellites), exact Mercator projection, live directional heading arrow, breadcrumb trail, live drag-to-pan, and `FOLLOW` lock.
-5. **Fixed Home Screen (`KWIDHOME.EXE`)** — Fixed the Apps Drawer overlap bug, fixed `Apps & Controls` (`DT_NOPREFIX`), fixed UTF-8 `·` mojibake, removed fake hardcoded `0:42 / 3:18` progress text, and synced the Now Playing bar from `\MD\KWID\nowplaying.txt`.
+- **Real Frosted Glass UI (No More "MS Paint" Look)** — Every card, specular edge highlight, drop shadow, and modern icon is pre-rendered with **4× supersampling and true Gaussian blur** (`tools/gen_ui_v4.py`).
+- **Dark Mode & Light Mode Toggle** — 1-tap **Sun / Moon** pill in the top bar switches the entire UI (and syncs `PLAYER.EXE` via `\MD\KWID\theme.txt`).
+- **Inline Real-Photo White Kwid Rotation** — Removed the cartoon 3D mesh app and extra buttons. Swipe left/right directly on the car on the Home screen to rotate! To use **real walk-around photos of your exact White Kwid**, run `python3 tools/import_my_kwid.py <folder_of_photos>`.
+- **Full India + Hisar, Haryana Offline Map (`MAP.EXE`)** — **154 real ArcGIS World Street Map tiles** (`dist/KWID/MAP/tiles.pak`): `Z5` All India → `Z7` North India → `Z10` Hisar–Delhi corridor → `Z12` Hisar District → `Z14` Hisar city streets (`Mahabir Stadium`, `CRM Jat College`, `Defence Colony`, `Mall Road`, `Sector 15`, `Model Town`, `NH-9`). Includes **on-screen touch Search keyboard** (50+ cities & Hisar landmarks), **Set Pin / route line** with distance (km), bearing & ETA, live breadcrumb trail, and a **1-tap `iGO NAV` button** for stock turn-by-turn routing.
+- **Music Player Audio Diagnostics (`PLAYER.EXE`)** — Helix fixed-point `.MP3` + `.WAV` playback with full `\MD\AUDIO_LOG.TXT` logging (`waveOutGetNumDevs`, `waveOutOpen`, `waveOutSetVolume`, `waveOutWrite`, and exact decoded PCM peak amplitude).
+- **Honest Hardware Integration** — **FM Radio** and **Phone / Bluetooth (Calls, Dialpad, Contacts, Loudspeaker, A2DP)** open the real stock Renault `AppMain.exe`, because the FM tuner, BT module, and amplifier mute are owned by LG's closed `AppMain.exe` / `Blue.exe` / `MicomManager.exe`. **USB phone screen mirroring** (Android/iPhone over USB-A) is not physically supported by `LAN5200WR2`'s USB-Host-only WinCE 6 hardware.
 
-## Preview Renders
+## Previews
 
-| Real-Time 3D Kwid (`CAR3D.EXE`) | Wireframe Mode |
+| Dark Mode Home (`KWIDHOME.EXE`) | Light Mode Home (`KWIDHOME.EXE`) |
 |---|---|
-| ![3D Kwid](docs/images/car3d.png) | ![Wireframe](docs/images/car3d_wire.png) |
+| ![Home Dark](docs/images/home_dark.png) | ![Home Light](docs/images/home_light.png) |
 
-| Real MP3/WAV Player (`PLAYER.EXE`) | Dark-Mode Street Map Z12 (`MAP.EXE`) |
+| Dark Mode Apps Drawer | Light Mode Apps Drawer |
 |---|---|
-| ![Music Player](docs/images/player.png) | ![Map Z12](docs/images/map.png) |
+| ![Apps Dark](docs/images/apps_dark.png) | ![Apps Light](docs/images/apps_light.png) |
 
-| Delhi NCR Regional Map Z10 (`MAP.EXE`) |
-|---|
-| ![Map Z10](docs/images/map_z10.png) |
+| Hisar, Haryana Street Map Z14 (`MAP.EXE`) | Hisar → Delhi Route Line Z10 (`MAP.EXE`) |
+|---|---|
+| ![Hisar Z14](docs/images/map_hisar14.png) | ![Route Z10](docs/images/map_route.png) |
 
 ## Checksums (SHA-256)
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `KWIDHOME.EXE` | 45,056 B | `9e25ddcc8cb057f5d9fd38e3b40ddef009e6daa71ee9ecc7bd99d576ce226ff5` |
-| `CAR3D.EXE` | 44,032 B | `d65e79c977b03080aef5875978cb1ba0b49831da65b75087b43afec5584a6dda` |
-| `PLAYER.EXE` | 92,672 B | `c62c2657dd0613a89f23f2ea3ea92ab8320196cf51fc63ca97ecda15f3f11dd2` |
-| `MAP.EXE` | 23,552 B | `22df1f5ed1f02224cf80e21a300f02252e015de67cb0f6d10f7546cef002b415` |
+| `KWIDHOME.EXE` | 17,408 B | `19004f8daaf45cae5584938b526b8b84fcb3b1e9f6b09201c86ced252949a6c2` |
+| `PLAYER.EXE` | 93,184 B | `0f8caf270584bdfa65a37c3ea17eedaadebf5daa77bd542fae77312be31891c1` |
+| `MAP.EXE` | 43,008 B | `eb04ac5e046b0a003365443c49e345df709ce18bbd3548a66fe17a6934b1e4a0` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 6,110,112 B | `584ebb42ba43e059143441c691f4de8c999d8bfbb3665453e0ba8235636e7070` |
-
-## Hardware & Build Target
-
-- Unit: LG `LAN5200WR2` (`FW 9.1.3`, `WinCE 6.0`, MIPS32 LE R4000 / Au1320, 239 MB RAM, `800×480`)
-- Verified on car: `HELLO.EXE`, `PROBE.EXE`, `COM4:` GPS (9-satellite lock over Delhi/NCR)
-- Custom PE32 toolchain: `tools/mkpe_mips.py` (`clang-18`, `ld.lld-18`, zero `$gp` refs, zero undefined symbols)
-- License note: `apps/player/libhelix-mp3/` retains its upstream RealNetworks RPSL/RCSL licenses (`LICENSE.txt`, `RPSL.txt`, `RCSL.txt`). Map tiles generated from ArcGIS World Street Map (personal offline demo).
+| `kwid-usb-pack.zip` | 9,007,573 B | `99cc5736c756bd452df3a9376404474f0e25c319a7611d7d8646b313646c7867` |

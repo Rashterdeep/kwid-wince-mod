@@ -34,12 +34,13 @@ OUT_DIR = "/home/antigravity/kwid-wince-mod/dist/KWID/MAP"
 OUT_PAK = os.path.join(OUT_DIR, "tiles.pak")
 CACHE_DIR = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/07a17691-7742-40be-87af-f24183bb0288/scratch/esri_cache"
 
-# Exact slippy-map boxes centered on New Delhi (28.6139N, 77.2090E) + All India
+# Exact slippy-map boxes covering ALL OF INDIA + deep Hisar, Haryana street view (29.1492N, 75.7217E)
 TILE_RANGES = [
-    (5,   22,   24,   12,   15),   # India
-    (7,   90,   93,   51,   54),   # North India (Punjab, Haryana, Delhi, UP, Rajasthan, UK)
-    (10, 729,  733,  424,  429),   # Greater Delhi NCR + highways
-    (12, 2923, 2929, 1705, 1711),  # Central Delhi, Noida, Gurugram, Faridabad, Ghaziabad
+    (5,   22,   25,   12,   16),    # All India (Kashmir to Kanyakumari, Gujarat to Assam) - 20 tiles
+    (7,   89,   93,   51,   55),    # North India (Punjab, Haryana, Rajasthan, Delhi, UP, UK) - 25 tiles
+    (10, 726,  732,  424,  428),    # Full Hisar -> Hansi -> Rohtak -> Delhi NCR corridor - 35 tiles
+    (12, 2906, 2912, 1698, 1704),   # Detailed Hisar District, NH-9, NH-52, Hansi, Barwala - 49 tiles
+    (14, 11636, 11640, 6804, 6808), # Razor-sharp Hisar city center streets & sectors - 25 tiles
 ]
 
 HEADERS = {
