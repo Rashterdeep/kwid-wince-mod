@@ -1025,8 +1025,8 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
                 if (row >= 0 && row < g_match_cnt) select_place(g_match_idx[row]);
                 F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0;
             }
-            /* Row 3 right controls: SPC | DEL | ENTER */
-            if (y >= 398 && y < 442) {
+            /* Row 3 right controls: SPC | DEL | ENTER (only x >= 536 so Z..M fall through!) */
+            if (y >= 398 && y < 442 && x >= 536) {
                 if (x >= 536 && x < 596 && g_qlen < 18) { g_query[g_qlen++] = ' '; g_query[g_qlen] = 0; update_search(); }
                 else if (x >= 602 && x < 668) { if (g_qlen > 0) g_query[--g_qlen] = 0; update_search(); }
                 else if (x >= 674 && x < 756) {
