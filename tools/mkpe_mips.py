@@ -14,18 +14,25 @@ import sys
 import tempfile
 
 
-def build_pe(out_path: str, src_path: str, imports: list[str]) -> None:
+def build_pe(
+    out_path: str,
+    src_paths: list[str],
+    imports: list[str],
+    include_dirs: list[str] | None = None,
+    defines: list[str] | None = None,
+    opt_level: str = "-Os",
+) -> None:
     base = 0x00010000
     text_rva = 0x1000
     impsz = 0x800  # generous space for IAT + ILT + Import Descriptor + Hint/Name table
 
     with tempfile.TemporaryDirectory() as tmp:
-        obj_path = os.path.join(tmp, "prog.o")
+        obj_paths = []
         ld_path = os.path.join(tmp, "prog.ld")
         elf_path = os.path.join(tmp, "prog.elf")
         bin_path = os.path.join(tmp, "prog.bin")
 
-        cflags = [
+        common_flags = [
             "clang",
             "--target=mipsel-none-elf",
             "-mcpu=mips32",
@@ -34,7 +41,7 @@ def build_pe(out_path: str, src_path: str, imports: list[str]) -> None:
             "-fno-pic",
             "-mno-abicalls",
             "-G", "0",
-            "-Os",
+            opt_level,
             "-ffreestanding",
             "-fno-builtin",
             "-fshort-wchar",
@@ -42,11 +49,16 @@ def build_pe(out_path: str, src_path: str, imports: list[str]) -> None:
             "-fno-unwind-tables",
             "-fno-asynchronous-unwind-tables",
             "-Wall",
-            "-Wextra",
-            "-c", src_path,
-            "-o", obj_path,
         ]
-        subprocess.check_call(cflags)
+        for inc in (include_dirs or []):
+            common_flags += ["-I", inc]
+        for d in (defines or []):
+            common_flags += ["-D", d]
+
+        for idx, src_path in enumerate(src_paths):
+            obj_path = os.path.join(tmp, f"prog_{idx}.o")
+            subprocess.check_call(common_flags + ["-c", src_path, "-o", obj_path])
+            obj_paths.append(obj_path)
 
         iat_va = base + text_rva
         code_va = base + text_rva + impsz
@@ -88,11 +100,18 @@ SECTIONS {{
             "ld.lld-18",
             "-T", ld_path,
             f"--defsym=IAT={iat_va:#x}",
-            obj_path,
+            *obj_paths,
             "-o", elf_path,
             "-static",
             "-nostdlib",
         ])
+
+        undef_out = subprocess.check_output(
+            ["llvm-readelf-18", "-s", elf_path], text=True
+        )
+        undefs = [ln for ln in undef_out.splitlines() if " UND " in ln and not ln.strip().endswith(" UND")]
+        if undefs:
+            raise RuntimeError("Undefined symbols:\n" + "\n".join(undefs))
 
         subprocess.check_call([
             "llvm-objcopy-18",
@@ -232,14 +251,44 @@ SECTIONS {{
         with open(out_path, "wb") as f:
             f.write(bytes(hdr) + body)
 
+        dis_out = subprocess.check_output(
+            ["llvm-objdump-18", "-d", elf_path], text=True
+        )
+        gp_hits = sum(1 for ln in dis_out.splitlines() if "$gp" in ln)
         print(
             f"Built {out_path}: {len(hdr) + len(body)} bytes "
             f"(code={len(code)}B, vsize={vsize:#x}, entry_rva={entry_rva:#x}, "
-            f"imports={len(imports)})"
+            f"imports={len(imports)}, gp_refs={gp_hits})"
         )
+        if gp_hits:
+            raise RuntimeError(f"Found {gp_hits} $gp references in {out_path}!")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 4:
-        sys.exit(f"Usage: {sys.argv[0]} OUT.EXE src.c IMPORT1 [IMPORT2 ...]")
-    build_pe(sys.argv[1], sys.argv[2], sys.argv[3:])
+    args = sys.argv[1:]
+    if len(args) < 3:
+        sys.exit(f"Usage: {sys.argv[0]} OUT.EXE src.c [--src extra.c ...] [-I dir ...] [-D def ...] [-O2] IMPORT1 [IMPORT2 ...]")
+    out_exe = args[0]
+    srcs = [args[1]]
+    incs: list[str] = []
+    defs: list[str] = []
+    opt = "-Os"
+    imps: list[str] = []
+    i = 2
+    while i < len(args):
+        a = args[i]
+        if a == "--src" and i + 1 < len(args):
+            srcs.append(args[i + 1]); i += 2
+        elif a == "-I" and i + 1 < len(args):
+            incs.append(args[i + 1]); i += 2
+        elif a.startswith("-I") and len(a) > 2:
+            incs.append(a[2:]); i += 1
+        elif a == "-D" and i + 1 < len(args):
+            defs.append(args[i + 1]); i += 2
+        elif a.startswith("-D") and len(a) > 2:
+            defs.append(a[2:]); i += 1
+        elif a.startswith("-O"):
+            opt = a; i += 1
+        else:
+            imps.append(a); i += 1
+    build_pe(out_exe, srcs, imps, include_dirs=incs, defines=defs, opt_level=opt)

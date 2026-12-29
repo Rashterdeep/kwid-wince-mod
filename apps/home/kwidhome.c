@@ -413,9 +413,9 @@ static void compose_home(void) {
     }
     draw_rr_border(38, 376, 64, 64, 10, 255, 210, 170, 120);
 
-    /* Progress bar inside Now Playing bar */
-    draw_rr(116, 434, 152, 4, 2, 255, 255, 255, 60);
-    draw_rr(116, 434, 68, 4, 2, 240, 178, 112, 240);
+    /* Subtle track rail inside Now Playing bar (taps open real PLAYER.EXE) */
+    draw_rr(116, 434, 152, 4, 2, 255, 255, 255, 58);
+    draw_rr(116, 434, 24, 4, 2, 240, 178, 112, 180);
 
     /* Prev / Big Glowing Play-Pause Circle / Next */
     draw_tri(312, 398, 312, 414, 300, 406, 245, 238, 230, 240);
@@ -549,7 +549,36 @@ static void wcpy(wchar_t *d, const wchar_t *s, int m) {
 }
 
 static void ascii_to_w(wchar_t *d, const char *s, int m) {
-    int i = 0; while (s[i] && i < m - 1) { d[i] = (wchar_t)(u8)s[i]; i++; } d[i] = 0;
+    int i = 0, j = 0;
+    while (s[i] && j < m - 1) {
+        u8 c = (u8)s[i];
+        if (c == 0xC2 && (u8)s[i + 1] == 0xB7) { d[j++] = 0x00B7; i += 2; continue; }
+        if ((c & 0xE0) == 0xC0 && s[i + 1]) { d[j++] = ' '; i += 2; continue; }
+        d[j++] = (wchar_t)c;
+        i++;
+    }
+    d[j] = 0;
+}
+
+static void read_now_playing(void) {
+    char buf[96];
+    memset(buf, 0, sizeof(buf));
+    H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(
+        u"\\MD\\KWID\\nowplaying.txt", 0x80000000u, 1, 0, 3, 0, 0
+    );
+    if (f == (H)-1) return;
+    U got = 0;
+    F(iReadFile, int(*)(H, void *, U, U *, void *))(f, buf, sizeof(buf) - 1, &got, 0);
+    F(iCloseHandle, int(*)(H))(f);
+    if (!got) return;
+    char *nl = buf;
+    while (*nl && *nl != '\r' && *nl != '\n') nl++;
+    char playing = (nl[0] && nl[1] == '1') ? 1 : 0;
+    *nl = 0;
+    if (buf[0]) {
+        ascii_to_w(g_now_title, buf, 48);
+        wcpy(g_now_sub, playing ? u"Now playing on USB" : u"Tap to resume USB audio", 48);
+    }
 }
 
 static int load_file(const wchar_t *p1, const wchar_t *p2, void *dst, U bytes) {
@@ -620,19 +649,11 @@ static void parse_ini(void) {
 }
 
 static void load_car_angle(int idx) {
-    g_car_idx = ((idx % 4) + 4) % 4;
-    wchar_t p1[] = u"\\MD\\KWID\\car_0.raw";
-    wchar_t p2[] = u"\\Storage Card4\\KWID\\car_0.raw";
-    p1[13] = (wchar_t)('0' + g_car_idx);
-    p2[24] = (wchar_t)('0' + g_car_idx);
-    if (!load_file(p1, p2, g_car_buf, SCR_W * SCR_H * 2)) {
-        memcpy(g_car_buf, g_home_base, SCR_W * SCR_H * 2);
-    }
+    (void)idx;
 }
 
 static void rebuild_surface(void) {
     if (g_mode == MODE_APPS) compose_apps_drawer();
-    else if (g_mode == MODE_CAR3D) compose_car3d();
     else compose_home();
     if (g_dib_bits) memcpy(g_dib_bits, g_fb, SCR_W * SCR_H * 2);
 }
@@ -670,7 +691,8 @@ static void draw_txt(H dc, H fnt, int x, int y, int w, int h, const wchar_t *s, 
     RECT rc; rc.left = x; rc.top = y; rc.right = x + w; rc.bottom = y + h;
     F(iSelectObject, H(*)(H, H))(dc, fnt);
     F(iSetTextColor, U(*)(H, U))(dc, bgr);
-    F(iDrawTextW, int(*)(H, const wchar_t *, int, RECT *, U))(dc, s, -1, &rc, fmt);
+    /* 0x800 = DT_NOPREFIX so '&' renders cleanly as '&', never '_'! */
+    F(iDrawTextW, int(*)(H, const wchar_t *, int, RECT *, U))(dc, s, -1, &rc, fmt | 0x800u);
 }
 
 static void fmt2(wchar_t *o, int v) {
@@ -688,21 +710,22 @@ static void fmt_u(wchar_t *o, U v) {
 }
 
 static void paint_all(H dc) {
-    F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
-    F(iSetBkMode, int(*)(H, int))(dc, 1);
+    /* Refresh clean pixel background into backbuffer every paint so text NEVER stacks/smears! */
+    rebuild_surface();
+    F(iSetBkMode, int(*)(H, int))(g_memdc, 1);
 
-    if (g_mode == MODE_CAR3D) {
-        static const wchar_t *ang[4] = {
-            u"Front 3/4 · Blue Studio",
-            u"Front 3/4 (R) · Blue Studio",
-            u"Rear 3/4 · Bronze Stage",
-            u"Rear 3/4 (R) · Bronze Stage",
-        };
-        draw_txt(dc, g_fnt_sub, 22, 18, 120, 38, u"<  HOME", 0x00F5EFEAu, 0x25);
-        draw_txt(dc, g_fnt_sub, 202, 414, 88, 36, u"< PREV", 0x00FCE37Du, 0x25);
-        draw_txt(dc, g_fnt_sub, 304, 414, 192, 36, g_car_auto ? u"AUTO SPIN: ON" : u"AUTO SPIN: OFF", 0x00FFFFFFu, 0x25);
-        draw_txt(dc, g_fnt_sub, 510, 414, 88, 36, u"NEXT >", 0x00FCE37Du, 0x25);
-        draw_txt(dc, g_fnt_tiny, 220, 378, 360, 22, ang[g_car_idx], 0x00E8D5C4u, 0x25);
+    if (g_mode == MODE_APPS) {
+        /* Draw ONLY Apps Drawer text — NEVER draw Home clock/card/music over the drawer! */
+        draw_txt(g_memdc, g_fnt_card, 108, 82, 340, 32, u"Apps & Controls", 0x00FFFFFFu, 0x24);
+        draw_txt(g_memdc, g_fnt_sub,  618, 82, 86,  32, u"CLOSE", 0x00D8E8F8u, 0x25);
+        static const int tx[3] = { 108, 308, 508 };
+        static const int ty[2] = { 130, 266 };
+        static const wchar_t *lb[6] = { u"Music Player", u"3D Car View", u"Offline Maps", u"Files", u"Renault Stock", u"Exit to WinCE" };
+        for (int r = 0; r < 2; r++)
+            for (int c = 0; c < 3; c++)
+                draw_txt(g_memdc, g_fnt_title, tx[c], ty[r] + 76, 184, 26, lb[r * 3 + c], 0x00FFFFFFu, 0x25);
+        /* Single atomic BitBlt -> ZERO FLICKER! */
+        F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
         return;
     }
 
@@ -736,52 +759,33 @@ static void paint_all(H dc) {
     F(iGlobalMemoryStatus, void(*)(MEMSTAT *))(&ms);
     wchar_t ram[12], rn[8]; fmt_u(rn, ms.mem_load);
     int ri = 0; for (int i = 0; rn[i]; i++) ram[ri++] = rn[i]; ram[ri++] = '%'; ram[ri] = 0;
-    draw_txt(dc, g_fnt_tiny, 668, 15, 40, 18, ram, 0x00EAECEFu, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 668, 15, 40, 18, ram, 0x00EAECEFu, 0x25);
 
     /* Huge clock + date + right label */
-    draw_txt(dc, g_fnt_clock, 468, 72, 228, 86, clk, 0x00FFFFFFu, 0x26 /* RIGHT|VCENTER|SINGLELINE */);
-    draw_txt(dc, g_fnt_temp,  714, 96, 72, 54, u"KWID", 0x00C8E4F6u, 0x24);
-    draw_txt(dc, g_fnt_date,  468, 154, 228, 26, dbuf, 0x00B6BDC9u, 0x26);
+    draw_txt(g_memdc, g_fnt_clock, 468, 72, 228, 86, clk, 0x00FFFFFFu, 0x26);
+    draw_txt(g_memdc, g_fnt_temp,  714, 96, 72, 54, u"KWID", 0x00C8E4F6u, 0x24);
+    draw_txt(g_memdc, g_fnt_date,  468, 154, 228, 26, dbuf, 0x00B6BDC9u, 0x26);
 
     /* Warm bronze glass info card */
-    draw_txt(dc, g_fnt_card, 514, 210, 246, 26, g_card_title, 0x00FFFFFFu, 0x24);
-    draw_txt(dc, g_fnt_sub,  514, 238, 246, 20, g_card_sub1, 0x00B6BDC9u, 0x24);
-    draw_txt(dc, g_fnt_sub,  514, 258, 246, 20, g_card_sub2, 0x0096B8E5u, 0x24);
+    draw_txt(g_memdc, g_fnt_card, 514, 210, 246, 26, g_card_title, 0x00FFFFFFu, 0x24);
+    draw_txt(g_memdc, g_fnt_sub,  514, 238, 246, 20, g_card_sub1, 0x00B6BDC9u, 0x24);
+    draw_txt(g_memdc, g_fnt_sub,  514, 258, 246, 20, g_card_sub2, 0x0096B8E5u, 0x24);
 
-    /* Bottom-left Now Playing bar text */
-    draw_txt(dc, g_fnt_tiny,  116, 374, 174, 16, u"USB / Bluetooth Audio", 0x00B6BDC9u, 0x24);
-    draw_txt(dc, g_fnt_title, 116, 391, 174, 22, g_now_title, 0x00FFFFFFu, 0x24);
-    draw_txt(dc, g_fnt_tiny,  116, 413, 174, 16, g_now_sub, 0x00B6BDC9u, 0x24);
-    draw_txt(dc, g_fnt_tiny,  116, 440, 48, 14, u"0:42", 0x00A4B0C0u, 0x24);
-    draw_txt(dc, g_fnt_tiny,  228, 440, 42, 14, u"3:18", 0x00A4B0C0u, 0x26);
+    /* Bottom-left Now Playing bar text (honest — synced from PLAYER.EXE!) */
+    draw_txt(g_memdc, g_fnt_tiny,  116, 374, 174, 16, u"USB MP3 / WAV Player", 0x00B6BDC9u, 0x24);
+    draw_txt(g_memdc, g_fnt_title, 116, 391, 174, 22, g_now_title, 0x00FFFFFFu, 0x24);
+    draw_txt(g_memdc, g_fnt_tiny,  116, 413, 174, 16, g_now_sub, 0x00B6BDC9u, 0x24);
 
     /* Bottom-right 3 glass buttons */
-    draw_txt(dc, g_fnt_tiny, 502, 424, 84, 20, u"Navigate", 0x00F5EFEAu, 0x25);
-    draw_txt(dc, g_fnt_tiny, 598, 424, 84, 20, u"Call",     0x00F5EFEAu, 0x25);
-    draw_txt(dc, g_fnt_tiny, 694, 424, 84, 20, u"Apps",     0x00F5EFEAu, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 502, 424, 84, 20, u"Navigate", 0x00F5EFEAu, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 598, 424, 84, 20, u"Call",     0x00F5EFEAu, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 694, 424, 84, 20, u"Apps",     0x00F5EFEAu, 0x25);
 
-    if (g_mode == MODE_APPS) {
-        draw_txt(dc, g_fnt_card, 108, 82, 300, 32, u"Apps & Controls", 0x00FFFFFFu, 0x24);
-        draw_txt(dc, g_fnt_sub,  618, 82, 86, 32, u"CLOSE", 0x00D8E8F8u, 0x25);
-        static const int tx[3] = { 108, 308, 508 };
-        static const int ty[2] = { 130, 266 };
-        static const wchar_t *lb[6] = { u"Music Player", u"3D Car View", u"Offline Maps", u"Files", u"Renault Stock", u"Exit to WinCE" };
-        for (int r = 0; r < 2; r++)
-            for (int c = 0; c < 3; c++)
-                draw_txt(dc, g_fnt_title, tx[c], ty[r] + 76, 184, 26, lb[r * 3 + c], 0x00FFFFFFu, 0x25);
-    }
+    /* Single atomic BitBlt -> ZERO FLICKER! */
+    F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
 }
 
 static int hit_test(int x, int y) {
-    if (g_mode == MODE_CAR3D) {
-        if (x >= 22 && x < 142 && y >= 18 && y < 56) return ACT_CAR_HOME;
-        if (y >= 410 && y < 454) {
-            if (x >= 202 && x < 290) return ACT_CAR_PREV;
-            if (x >= 304 && x < 496) return ACT_CAR_AUTO;
-            if (x >= 510 && x < 598) return ACT_CAR_NEXT;
-        }
-        return ACT_NONE;
-    }
     if (g_mode == MODE_APPS) {
         if (x >= 618 && x < 704 && y >= 82 && y < 114) return ACT_CLOSE_OVERLAY;
         static const int tx[3] = { 108, 308, 508 };
@@ -799,7 +803,7 @@ static int hit_test(int x, int y) {
     if (x >= 598 && x < 682 && y >= 360 && y < 456) return ACT_CALL;
     if (x >= 694 && x < 778 && y >= 360 && y < 456) return ACT_APPS;
     if (x >= 22  && x < 486 && y >= 360 && y < 456) return ACT_MUSIC_PLAY;
-    /* Tapping the Kwid on the turntable opens 3D Car View! */
+    /* Tapping the Kwid on the turntable launches REAL-TIME 3D CAR3D.EXE! */
     if (x >= 20  && x < 460 && y >= 110 && y < 350) return ACT_CAR3D;
     return ACT_NONE;
 }
@@ -825,19 +829,8 @@ static void run_action(int act) {
         break;
     case ACT_CAR3D:
     case ACT_APP_CAR3D:
-        load_car_angle(g_car_idx);
-        g_mode = MODE_CAR3D;
-        break;
-    case ACT_CAR_PREV:
-        g_car_auto = 0;
-        load_car_angle(g_car_idx - 1);
-        break;
-    case ACT_CAR_NEXT:
-        g_car_auto = 0;
-        load_car_angle(g_car_idx + 1);
-        break;
-    case ACT_CAR_AUTO:
-        g_car_auto = !g_car_auto;
+        launch_app(u"\\MD\\CAR3D.EXE", u"\\Storage Card4\\KWID\\CAR3D.EXE");
+        g_mode = MODE_HOME;
         break;
     case ACT_APP_FILES:
         launch_app(u"\\Windows\\explorer.exe", 0);
@@ -855,12 +848,13 @@ static void run_action(int act) {
         F(iPostQuitMessage, void(*)(int))(0);
         break;
     }
-    rebuild_surface();
     F(iInvalidateRect, int(*)(H, const RECT *, int))(g_hwnd, 0, 0);
 }
 
 static int wnd_proc(H h, U msg, U wp, int lp) {
     switch (msg) {
+    case 0x0014: /* WM_ERASEBKGND — zero flicker! */
+        return 1;
     case 0x000F: {
         PAINTSTRUCT ps;
         H dc = F(iBeginPaint, H(*)(H, PAINTSTRUCT *))(h, &ps);
@@ -874,11 +868,6 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     case 0x0202: {
         int x = lp & 0xFFFF;
         int y = (lp >> 16) & 0xFFFF;
-        if (g_mode == MODE_CAR3D) {
-            int dx = x - g_drag_x;
-            if (dx > 50) { g_car_auto = 0; load_car_angle(g_car_idx + 1); rebuild_surface(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
-            if (dx < -50) { g_car_auto = 0; load_car_angle(g_car_idx - 1); rebuild_surface(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
-        }
         int act = hit_test(x, y);
         if (act != ACT_NONE) run_action(act);
         return 0;
@@ -896,17 +885,10 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             g_hidden_for_rvc = 0;
         }
         static int tick;
-        if (!g_hidden_for_rvc) {
-            if (g_mode == MODE_CAR3D && g_car_auto && ++g_car_tick >= 20) {
-                g_car_tick = 0;
-                load_car_angle(g_car_idx + 1);
-                rebuild_surface();
-                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
-            }
-            if (++tick >= 10) {
-                tick = 0;
-                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
-            }
+        if (!g_hidden_for_rvc && ++tick >= 20) {
+            tick = 0;
+            read_now_playing();
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
         }
         return 0;
     }
@@ -923,13 +905,14 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     memset(__bss_start, 0, (U)(__bss_end - __bss_start));
 
     wcpy(g_card_title, u"Renault Kwid", 48);
-    wcpy(g_card_sub1,  u"LAN5200WR2  ·  WinCE 6.0", 48);
-    wcpy(g_card_sub2,  u"Tap car for 3D · Apps for menu", 48);
-    wcpy(g_now_title,  u"Midnight Player", 48);
-    wcpy(g_now_sub,    u"Tap to play USB MP3 / WAV", 48);
+    wcpy(g_card_sub1,  u"LAN5200WR2  -  WinCE 6.0", 48);
+    wcpy(g_card_sub2,  u"Tap car for 3D  -  Apps for menu", 48);
+    wcpy(g_now_title,  u"USB Music Player", 48);
+    wcpy(g_now_sub,    u"Tap to play MP3 / WAV", 48);
     g_car_auto = 1;
 
     parse_ini();
+    read_now_playing();
 
     if (!load_file(u"\\MD\\KWID\\home_bg.raw", u"\\Storage Card4\\KWID\\home_bg.raw", g_home_base, SCR_W * SCR_H * 2))
         fill_bronze_fallback();
