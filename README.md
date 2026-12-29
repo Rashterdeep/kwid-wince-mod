@@ -44,9 +44,10 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `KWIDHOME.EXE` | 17,408 B | `66dc422d760666ab43bb3dc14d6068b5e44c1ba18ea90acc169fbada0e70abd1` |
 | `PLAYER.EXE` | 85,504 B | `4fcc22392f18a2aacd3cad1d72a06b15d0469f8927c7d38f377b35111c05f816` |
 | `MAP.EXE` | 50,176 B | `e7184e267864d2076d8757c848cb6a64a19feccb00bce11fbbbabfe9bbaf7581` |
+| `AUDIOTST.EXE` | 15,360 B | `30797369f58163dfe0e1a38b4a47367a1cd91ecb535c9af304f7d57204e995c1` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 6,828,799 B | `ac512b2090fadc531601fa081b237e2cac2e156ec67ac594d45499a6559ad844` |
+| `kwid-usb-pack.zip` | 6,835,403 B | `a9105d38882ac03960ba72e9ee4304cfe47671175c2b465aa442497ca25cfcdf` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Offline map tiles & road routing:** This unit has no Wi-Fi/4G, so map tiles (`tiles.pak`) and the road graph (`roads.pak`) are pre-cached offline (not live streaming Google Maps). Routes outside the Haryana/North India highway graph show direct bearing & distance.
