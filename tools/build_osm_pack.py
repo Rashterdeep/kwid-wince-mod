@@ -53,21 +53,55 @@ def rgb_to_565(r: int, g: int, b: int) -> int:
 
 
 def make_dark_nav(img: Image.Image) -> Image.Image:
-    """Apply crisp midnight-blue + cyan-highway night navigation filter."""
-    inv = ImageOps.invert(img.convert("RGB"))
-    r, g, b = inv.split()
-    return Image.merge("RGB", (
-        r.point(lambda x: min(255, int(x * 0.62 + 8))),
-        g.point(lambda x: min(255, int(x * 0.72 + 12))),
-        b.point(lambda x: min(255, int(x * 0.88 + 20))),
-    ))
+    """Crisp Apple Maps Dark / Google Night Navigation style from ArcGIS World_Street_Map:
+    matte charcoal-slate land, soft teal water, cool-silver streets, subtle amber NH highways."""
+    rgb = img.convert("RGB")
+    # Smoothly invert + strongly desaturate base first (keeps labels super sharp & zero blotchy edges!)
+    inv = ImageOps.invert(rgb)
+    # Mix gently toward neutral dark slate
+    px = rgb.load()
+    ipx = inv.load()
+    w, h = rgb.size
+    out = Image.new("RGB", (w, h))
+    op = out.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            ir, ig, ib = ipx[x, y]
+            # Base inverted luminance for clean anti-aliased roads & text
+            ilum = (ir * 30 + ig * 59 + ib * 11) // 100
+            # Gentle dark contrast curve: keep land very dark charcoal (#151921..#232934), pop white/grey text & roads
+            if ilum < 32:
+                v = 20 + (ilum * 3) // 8
+                or_, og, ob = v, v + 4, v + 10
+            elif ilum < 95:
+                v = 32 + ((ilum - 32) * 58) // 63
+                or_, og, ob = v, v + 5, v + 12
+            else:
+                v = 90 + ((ilum - 95) * 142) // 160
+                or_, og, ob = v, v + 4, v + 9
+
+            # Subtle color accents ONLY where ArcGIS tile is genuinely saturated:
+            # 1. Water (strong blue)
+            if b > r + 18 and b > g + 4 and (r + g + b) < 700:
+                op[x, y] = (14, 34, 52)
+            # 2. Saturated orange/gold National Highways (high R-B delta AND R > G + 14)
+            elif (r - b) > 65 and (r - g) > 14 and r > 175:
+                op[x, y] = (214, 152, 62)
+            # 3. Parks/green spaces (gentle green tint, low contrast)
+            elif (g - r) > 14 and (g - b) > 14 and g > 140:
+                op[x, y] = (22, 36, 30)
+            else:
+                op[x, y] = (min(255, or_), min(255, og), min(255, ob))
+    return out
 
 
 def fetch_tile(z: int, x: int, y: int) -> Image.Image:
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    cp = os.path.join(CACHE_DIR, f"{z}_{x}_{y}.png")
+    raw_dir = CACHE_DIR + "_raw"
+    os.makedirs(raw_dir, exist_ok=True)
+    cp = os.path.join(raw_dir, f"{z}_{x}_{y}.png")
     if os.path.exists(cp) and os.path.getsize(cp) > 200:
-        return Image.open(cp).convert("RGB")
+        return make_dark_nav(Image.open(cp).convert("RGB"))
     # ArcGIS World_Street_Map uses /{z}/{y}/{x}
     url = f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
     req = urllib.request.Request(url, headers=HEADERS)
@@ -76,10 +110,9 @@ def fetch_tile(z: int, x: int, y: int) -> Image.Image:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = resp.read()
             raw = Image.open(io.BytesIO(data)).convert("RGB")
-            dark = make_dark_nav(raw)
-            dark.save(cp, "PNG")
-            time.sleep(0.05)
-            return dark
+            raw.save(cp, "PNG")
+            time.sleep(0.04)
+            return make_dark_nav(raw)
         except Exception as e:
             print(f"  retry {attempt+1} for {z}/{x}/{y}: {e}")
             time.sleep(0.4)

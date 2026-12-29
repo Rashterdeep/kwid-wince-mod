@@ -304,65 +304,196 @@ def build_home_angle(raw_bg: Image.Image, theme: str) -> Image.Image:
     return base.convert("RGB")
 
 
+def make_squircle_icon(kind: str, size: int, col_top: tuple, col_bot: tuple, shadow_col: tuple | None = None) -> Image.Image:
+    """Create a jaw-dropping iOS / Apple CarPlay-tier glossy gradient squircle app icon (4x supersampled)."""
+    S = size * 4
+    pad = S // 4
+    canvas = Image.new("RGBA", (S + pad * 2, S + pad * 2), (0, 0, 0, 0))
+
+    # Soft colored ambient drop shadow underneath icon
+    sh = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    sc = shadow_col if shadow_col else col_bot
+    ImageDraw.Draw(sh).rounded_rectangle(
+        (pad + S * 0.04, pad + S * 0.14, pad + S * 0.96, pad + S * 1.06),
+        radius=int(S * 0.25),
+        fill=(sc[0], sc[1], sc[2], 125),
+    )
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=pad * 0.55))
+    canvas = Image.alpha_composite(canvas, sh)
+
+    # Smooth vertical + subtle diagonal gradient body
+    grad = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    for y in range(S):
+        t = y / max(1, S - 1)
+        r = int(col_top[0] * (1 - t) + col_bot[0] * t)
+        g = int(col_top[1] * (1 - t) + col_bot[1] * t)
+        b = int(col_top[2] * (1 - t) + col_bot[2] * t)
+        gd.line([(0, y), (S - 1, y)], fill=(r, g, b, 255))
+
+    # Top-left soft radial gloss sheen
+    gloss = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gld = ImageDraw.Draw(gloss)
+    gld.ellipse((-S * 0.2, -S * 0.45, S * 1.2, S * 0.55), fill=(255, 255, 255, 58))
+    gloss = gloss.filter(ImageFilter.GaussianBlur(radius=S * 0.08))
+    grad = Image.alpha_composite(grad, gloss)
+
+    # Crisp squircle mask + subtle specular top rim
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * 0.26), fill=255)
+    rim = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(rim).rounded_rectangle((3, 3, S - 4, S - 4), radius=int(S * 0.25), outline=(255, 255, 255, 95), width=5)
+    grad = Image.alpha_composite(grad, rim)
+
+    # Composite crisp white sculpted vector glyph centered inside squircle
+    glyph_sz = int(size * 0.54)
+    glyph = make_icon_hi(kind, glyph_sz, (255, 255, 255, 255)).resize((glyph_sz * 4, glyph_sz * 4), Image.LANCZOS)
+    gx = (S - glyph.width) // 2
+    gy = (S - glyph.height) // 2
+    # Subtle glyph drop shadow for depth
+    gsh = Image.new("RGBA", glyph.size, (0, 0, 0, 0))
+    gsh.paste((0, 0, 0, 68), (0, 0), glyph.split()[3])
+    gsh = gsh.filter(ImageFilter.GaussianBlur(radius=8))
+    grad.alpha_composite(gsh, (gx, gy + 8))
+    grad.alpha_composite(glyph, (gx, gy))
+
+    icon_box = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    icon_box.paste(grad, (0, 0), mask)
+    canvas.alpha_composite(icon_box, (pad, pad))
+    out_w = int(round(size * 1.5))
+    return canvas.resize((out_w, out_w), Image.LANCZOS)
+
+
 def build_apps_overlay(home_img: Image.Image, theme: str) -> Image.Image:
-    """Luxury frosted full-modal Apps & Controls drawer (zero paint-style boxes!)."""
+    """Flagship full-bleed CarPlay / MBUX-tier Apps screen — zero clunky boxes or wireframe borders!"""
     is_light = (theme == "light")
-    base = home_img.convert("RGBA").filter(ImageFilter.GaussianBlur(radius=10))
-    dim = Image.new("RGBA", (W, H), (242, 246, 252, 120) if is_light else (8, 8, 12, 130))
-    base = Image.alpha_composite(base, dim)
+    base = home_img.convert("RGBA").filter(ImageFilter.GaussianBlur(radius=22))
+    # Deep moody atmospheric tint with subtle ambient color glow
+    tint_col = (242, 245, 250, 198) if is_light else (10, 12, 18, 195)
+    base = Image.alpha_composite(base, Image.new("RGBA", (W, H), tint_col))
 
-    card_tint = (255, 255, 255, 165) if is_light else (24, 22, 24, 175)
-    b_top = (255, 255, 255, 245) if is_light else (255, 238, 218, 160)
-    b_bot = (148, 163, 184, 145) if is_light else (196, 146, 98, 70)
-    base = draw_glass_card(base, (66, 58, 734, 422), 28, card_tint, b_top, b_bot, blur_r=18)
+    # Subtle ambient radial glow in upper-center behind the icon grid
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((140, -60, 660, 320), fill=(56, 120, 220, 28) if not is_light else (180, 205, 245, 45))
+    gd.ellipse((460, 180, 860, 480), fill=(180, 110, 60, 20) if not is_light else (225, 210, 245, 35))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=65))
+    base = Image.alpha_composite(base, glow)
 
-    # Close button pill
-    base = draw_glass_card(base, (622, 76, 710, 110), 12, (255, 255, 255, 120) if is_light else (60, 48, 42, 160), b_top, b_bot, blur_r=6, shadow=False)
+    # Sleek circular frosted Close (X) button in top-right (no big word pill box!)
+    cx, cy, cr = 736, 46, 22
+    c_tint = (255, 255, 255, 200) if is_light else (255, 255, 255, 30)
+    c_rim = (180, 190, 205, 160) if is_light else (255, 255, 255, 70)
+    base = draw_glass_card(base, (cx - cr, cy - cr, cx + cr, cy + cr), cr, c_tint, c_rim, c_rim, blur_r=8, shadow=False)
+    # Crisp 4x 'X' icon
+    xi = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    xd = ImageDraw.Draw(xi)
+    xc = (30, 38, 52, 235) if is_light else (255, 255, 255, 235)
+    xd.line([(18, 18), (46, 46)], fill=xc, width=5)
+    xd.line([(46, 18), (18, 46)], fill=xc, width=5)
+    base.alpha_composite(xi.resize((16, 16), Image.LANCZOS), (cx - 8, cy - 8))
 
-    # 2x3 sleek app tiles with glossy glowing icon badges
-    tiles = [
-        ("music",  (56, 189, 248)),
-        ("map",    (52, 211, 153)),
-        ("radio",  (251, 146, 60)),
-        ("phone",  (96, 165, 250)),
-        ("folder", (250, 204, 21)),
-        ("power",  (248, 113, 113)),
+    # 2x3 generous CarPlay-style glossy gradient squircle app icons (NO wireframe box borders!)
+    apps = [
+        ("music",  (255, 72, 128),  (186, 40, 178),  (210, 46, 140)),   # Apple Music rose-violet
+        ("map",    (28, 214, 152),  (14, 138, 168),  (16, 170, 146)),   # Maps emerald-teal
+        ("radio",  (255, 164, 52),  (234, 88, 46),   (240, 108, 42)),   # FM Radio amber-coral
+        ("phone",  (76, 196, 255),  (32, 108, 245),  (38, 126, 242)),   # Phone sapphire-sky
+        ("folder", (252, 212, 62),  (232, 148, 22),  (228, 158, 28)),   # Files warm gold
+        ("power",  (124, 136, 156), (52, 60, 76),    (62, 70, 88)),     # WinCE Desktop graphite
     ]
-    tx = (96, 306, 516)
-    ty = (128, 268)
-    tile_tint = (255, 255, 255, 175) if is_light else (38, 34, 34, 165)
+    icon_sz = 92
+    xs = (176, 400, 624)   # Icon center X
+    ys = (162, 326)        # Icon center Y
     for r in range(2):
         for c in range(3):
-            idx = r * 3 + c
-            k, col = tiles[idx]
-            x0, y0 = tx[c], ty[r]
-            base = draw_glass_card(base, (x0, y0, x0 + 188, y0 + 122), 20, tile_tint, (col[0], col[1], col[2], 190), b_bot, blur_r=6, shadow=True)
-            # Soft badge circle
-            badge = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-            ImageDraw.Draw(badge).ellipse((4, 4, 60, 60), fill=(col[0], col[1], col[2], 48 if not is_light else 36))
-            badge.alpha_composite(make_icon_hi(k, 32, (col[0], col[1], col[2], 255)), (16, 16))
-            base.alpha_composite(badge, (x0 + 62, y0 + 14))
+            k, ct, cb, cs = apps[r * 3 + c]
+            sq = make_squircle_icon(k, icon_sz, ct, cb, cs)
+            base.alpha_composite(sq, (xs[c] - sq.width // 2, ys[r] - sq.height // 2))
+
+    # Subtle bottom floating pill indicator (like CarPlay/iOS page dots)
+    pd = ImageDraw.Draw(base)
+    dc = (30, 41, 59, 120) if is_light else (255, 255, 255, 180)
+    dm = (30, 41, 59, 45) if is_light else (255, 255, 255, 65)
+    pd.ellipse((386, 446, 394, 454), fill=dc)
+    pd.ellipse((404, 447, 410, 453), fill=dm)
     return base.convert("RGB")
 
 
 def build_player_bg(theme: str) -> Image.Image:
+    """Luxury frosted glass Music Player surface (4x blurred pills & hero button, zero harsh wireframe!)."""
     is_light = (theme == "light")
     pbg = os.path.join(ASSETS, "kwid_player_bg.jpg")
     base = fit_cover(Image.open(pbg), W, H).convert("RGBA")
+    # Soft background blur for modern depth-of-field album backdrop
+    base = base.filter(ImageFilter.GaussianBlur(radius=6))
     if is_light:
-        veil = Image.new("RGBA", (W, H), (242, 246, 252, 165))
+        veil = Image.new("RGBA", (W, H), (242, 246, 252, 185))
         base = Image.alpha_composite(base, veil)
-        tint = (255, 255, 255, 175)
-        b_top, b_bot = (255, 255, 255, 245), (148, 163, 184, 145)
+        tint = (255, 255, 255, 180)
+        b_top, b_bot = (255, 255, 255, 240), (148, 163, 184, 110)
+        ic_col = (24, 34, 52, 240)
+        hero_t, hero_b = (37, 99, 235, 255), (14, 116, 144, 255)
     else:
-        veil = Image.new("RGBA", (W, H), (6, 8, 16, 125))
+        veil = Image.new("RGBA", (W, H), (10, 12, 20, 165))
         base = Image.alpha_composite(base, veil)
-        tint = (16, 20, 34, 160)
-        b_top, b_bot = (255, 255, 255, 125), (56, 189, 248, 95)
+        tint = (28, 32, 46, 145)
+        b_top, b_bot = (255, 255, 255, 68), (255, 255, 255, 18)
+        ic_col = (248, 250, 252, 245)
+        hero_t, hero_b = (56, 189, 248, 255), (99, 102, 241, 255)
 
-    # Top bar + bottom dock pre-blurred frosted glass!
-    base = draw_glass_card(base, (18, 14, 782, 62), 16, tint, b_top, b_bot, blur_r=14)
-    base = draw_glass_card(base, (180, 424, 620, 464), 16, tint, b_top, b_bot, blur_r=14)
+    # Top sleek frosted pill bar
+    base = draw_glass_card(base, (22, 16, 778, 60), 22, tint, b_top, b_bot, blur_r=14, shadow=True)
+    # Subtle back pill & playlist pill (soft fill, NO neon outline!)
+    pt = (255, 255, 255, 150) if is_light else (255, 255, 255, 26)
+    base = draw_glass_card(base, (30, 22, 122, 54), 16, pt, b_top, b_bot, blur_r=6, shadow=False)
+    base = draw_glass_card(base, (648, 22, 770, 54), 16, pt, b_top, b_bot, blur_r=6, shadow=False)
+
+    # Central sleek album art frame + right-side equalizer glass stage
+    art_card = draw_glass_card(base, (38, 84, 762, 306), 24, (255, 255, 255, 125) if is_light else (16, 18, 28, 128), b_top, b_bot, blur_r=16, shadow=True)
+    base = art_card
+
+    # Crisp album art square on left of glass stage
+    art_src = ImageOps.fit(Image.open(pbg).convert("RGB"), (168, 168), Image.LANCZOS).convert("RGBA")
+    amask = Image.new("L", (336, 336), 0)
+    ImageDraw.Draw(amask).rounded_rectangle((0, 0, 335, 335), radius=40, fill=255)
+    ash = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    ImageDraw.Draw(ash).rounded_rectangle((16, 20, 184, 188), radius=20, fill=(0, 0, 0, 110))
+    ash = ash.filter(ImageFilter.GaussianBlur(radius=10))
+    base.alpha_composite(ash, (46, 98))
+    base.paste(art_src, (62, 111), amask.resize((168, 168), Image.LANCZOS))
+
+    # Transport control glass pills (NO bright cyan/white wireframe borders!)
+    base = draw_glass_card(base, (62, 356, 174, 396), 20, pt, b_top, b_bot, blur_r=8, shadow=False)
+    base = draw_glass_card(base, (582, 356, 738, 396), 20, pt, b_top, b_bot, blur_r=8, shadow=False)
+
+    # Prev / Next circular soft glass buttons
+    base = draw_glass_card(base, (286, 348, 342, 404), 28, pt, b_top, b_bot, blur_r=8, shadow=True)
+    base.alpha_composite(make_icon_hi("prev", 22, ic_col), (303, 365))
+    base = draw_glass_card(base, (458, 348, 514, 404), 28, pt, b_top, b_bot, blur_r=8, shadow=True)
+    base.alpha_composite(make_icon_hi("next", 22, ic_col), (475, 365))
+
+    # Hero glossy gradient Play/Pause button (icon drawn live in PLAYER.EXE!)
+    hero = Image.new("RGBA", (144, 144), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(hero)
+    for y in range(144):
+        t = y / 143.0
+        col = tuple(int(hero_t[c] * (1 - t) + hero_b[c] * t) for c in range(4))
+        hd.line([(0, y), (143, y)], fill=col)
+    hmask = Image.new("L", (144, 144), 0)
+    ImageDraw.Draw(hmask).ellipse((0, 0, 143, 143), fill=255)
+    hsh = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
+    ImageDraw.Draw(hsh).ellipse((12, 16, 84, 88), fill=(hero_b[0], hero_b[1], hero_b[2], 125))
+    hsh = hsh.filter(ImageFilter.GaussianBlur(radius=9))
+    base.alpha_composite(hsh, (352, 330))
+    hcirc = Image.new("RGBA", (144, 144), (0, 0, 0, 0))
+    hcirc.paste(hero, (0, 0), hmask)
+    base.alpha_composite(hcirc.resize((72, 72), Image.LANCZOS), (364, 340))
+
+    # Bottom sleek floating dock pill
+    base = draw_glass_card(base, (180, 420, 620, 464), 22, tint, b_top, b_bot, blur_r=14, shadow=True)
+    act = (37, 99, 235, 55) if is_light else (255, 255, 255, 38)
+    base = draw_glass_card(base, (400, 426, 496, 458), 16, act, b_top, b_bot, blur_r=6, shadow=False)
     return base.convert("RGB")
 
 

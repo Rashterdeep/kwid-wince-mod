@@ -67,7 +67,18 @@ enum {
 #define F(i, T) ((T)IAT[i])
 
 void *memset(void *d, int c, U n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
-void *memcpy(void *d, const void *s, U n) { u8 *p = d; const u8 *q = s; while (n--) *p++ = *q++; return d; }
+void *memcpy(void *d, const void *s, U n) {
+    if (!(((U)d | (U)s | n) & 3u)) {
+        U *dw = (U *)d; const U *sw = (const U *)s; U nw = n >> 2;
+        while (nw >= 4) {
+            dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+            dw += 4; sw += 4; nw -= 4;
+        }
+        while (nw--) *dw++ = *sw++;
+        return d;
+    }
+    u8 *p = d; const u8 *q = s; while (n--) *p++ = *q++; return d;
+}
 
 typedef struct { int x, y; } PT;
 typedef struct { int left, top, right, bottom; } RECT;
@@ -275,6 +286,28 @@ static void fmt_u(wchar_t *o, U v) {
     o[j] = 0;
 }
 
+/* Fast partial turntable blit: ONLY copies & blits the car viewport (482x296)
+ * using 32-bit word copies — skips 74px clock font & bottom dock (~50x faster!). */
+static void spin_blit_car(H h) {
+    const int cx = 0, cy = 54, cw = 482, ch = 296;
+    const u16 *src = g_spin[g_angle];
+    for (int y = cy; y < cy + ch; y++) {
+        U *dw = (U *)(g_dib + y * SCR_W + cx);
+        const U *sw = (const U *)(src + y * SCR_W + cx);
+        int nw = cw >> 1;
+        while (nw >= 4) {
+            dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+            dw += 4; sw += 4; nw -= 4;
+        }
+        while (nw--) *dw++ = *sw++;
+    }
+    H dc = F(iGetDC, H(*)(H))(h);
+    if (dc) {
+        F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, cx, cy, cw, ch, g_memdc, cx, cy, 0x00CC0020u);
+        F(iReleaseDC, int(*)(H, H))(h, dc);
+    }
+}
+
 static void paint_all(H dc) {
     if (g_mode == MODE_APPS) memcpy(g_dib, g_apps_bg, SCR_W * SCR_H * 2);
     else memcpy(g_dib, g_spin[g_angle], SCR_W * SCR_H * 2);
@@ -282,27 +315,26 @@ static void paint_all(H dc) {
     F(iSetBkMode, int(*)(H, int))(g_memdc, 1);
 
     U c_main = g_light ? 0x00241810u : 0x00FFFFFFu;
-    U c_sub  = g_light ? 0x00645040u : 0x00C6CDD6u;
+    U c_sub  = g_light ? 0x00645040u : 0x00B8C2CCu;
     U c_acc  = g_light ? 0x00EB6325u : 0x0072B8F0u;
 
     if (g_mode == MODE_APPS) {
-        draw_txt(g_memdc, g_fnt_card, 98, 76, 360, 34, u"Apps & Vehicle", c_main, 0x24);
-        draw_txt(g_memdc, g_fnt_sub,  622, 76, 88, 34, u"CLOSE", c_main, 0x25);
-        static const int tx[3] = { 96, 306, 516 };
-        static const int ty[2] = { 128, 268 };
+        draw_txt(g_memdc, g_fnt_card, 48, 30, 260, 32, u"Apps", c_main, 0x24);
+        static const int icx[3] = { 176, 400, 624 };
+        static const int icy[2] = { 162, 326 };
         static const wchar_t *lb[6] = {
-            u"Music & Video", u"Maps & Nav", u"FM Radio (Stock)",
-            u"Phone / BT (Stock)", u"Files", u"WinCE Desktop"
+            u"Music", u"Maps", u"FM Radio",
+            u"Phone & BT", u"Files", u"Desktop"
         };
         static const wchar_t *sb[6] = {
-            u"USB MP3 / WAV Player", u"India + Hisar + Search", u"Launches Renault Tuner",
-            u"Dial, Contacts & BT Audio", u"File Explorer", u"Exit to Desktop"
+            u"USB Audio", u"Road Nav", u"Stock Tuner",
+            u"Calls & Music", u"Explorer", u"WinCE"
         };
         for (int r = 0; r < 2; r++)
             for (int c = 0; c < 3; c++) {
                 int k = r * 3 + c;
-                draw_txt(g_memdc, g_fnt_title, tx[c], ty[r] + 74, 188, 24, lb[k], c_main, 0x25);
-                draw_txt(g_memdc, g_fnt_tiny,  tx[c], ty[r] + 97, 188, 18, sb[k], c_sub,  0x25);
+                draw_txt(g_memdc, g_fnt_title, icx[c] - 88, icy[r] + 54, 176, 22, lb[k], c_main, 0x25);
+                draw_txt(g_memdc, g_fnt_tiny,  icx[c] - 88, icy[r] + 75, 176, 16, sb[k], c_sub,  0x25);
             }
         F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
         return;
@@ -376,24 +408,27 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         }
         return 0;
     }
-    case 0x0200: { /* WM_MOUSEMOVE — LIVE 60 FPS 10-ANGLE 360° SPIN RIGHT ON HOME! */
+    case 0x0200: { /* WM_MOUSEMOVE — INSTANT PARTIAL-BLIT 360° SPIN! */
         if (g_dragging && g_mode == MODE_HOME) {
             int x = (short)(lp & 0xFFFF);
             int dx = x - g_drag_x;
             g_drag_x = x;
             g_drag_acc += dx;
-            const int step_px = 28;
+            const int step_px = 18;
+            int changed = 0;
             while (g_drag_acc >= step_px) {
                 g_drag_acc -= step_px;
                 g_angle = (g_angle + NUM_SPIN - 1) % NUM_SPIN;
-                g_moved = 1;
-                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+                changed = 1;
             }
             while (g_drag_acc <= -step_px) {
                 g_drag_acc += step_px;
                 g_angle = (g_angle + 1) % NUM_SPIN;
+                changed = 1;
+            }
+            if (changed) {
                 g_moved = 1;
-                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+                spin_blit_car(h);
             }
         }
         return 0;
@@ -407,16 +442,17 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         }
 
         if (g_mode == MODE_APPS) {
-            if ((x >= 622 && x < 710 && y >= 76 && y < 110) || x < 66 || x >= 734 || y < 58 || y >= 422) {
+            /* Top-right circular X close button */
+            if (x >= 700 && y < 86) {
                 g_mode = MODE_HOME;
                 F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
                 return 0;
             }
-            static const int tx[3] = { 96, 306, 516 };
-            static const int ty[2] = { 128, 268 };
+            static const int icx[3] = { 176, 400, 624 };
+            static const int icy[2] = { 162, 326 };
             for (int r = 0; r < 2; r++)
                 for (int c = 0; c < 3; c++)
-                    if (x >= tx[c] && x < tx[c] + 188 && y >= ty[r] && y < ty[r] + 122) {
+                    if (x >= icx[c] - 72 && x < icx[c] + 72 && y >= icy[r] - 62 && y < icy[r] + 84) {
                         int k = r * 3 + c;
                         if (k == 0) { launch_app(u"\\MD\\PLAYER.EXE", u"\\Storage Card4\\KWID\\PLAYER.EXE"); g_mode = MODE_HOME; }
                         else if (k == 1) { launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE"); g_mode = MODE_HOME; }

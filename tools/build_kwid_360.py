@@ -134,18 +134,28 @@ def build_stage_bg(raw_img: Image.Image, theme: str) -> Image.Image:
         # Keep the White Kwid brightly lit inside the spotlight ellipse!
         base = Image.composite(src, moody, spot)
 
-        card_tint = (24, 20, 20, 148)
-        b_top = (255, 234, 210, 155)
-        b_bot = (212, 156, 104, 72)
-        icon_col = (250, 244, 238, 245)
-        accent = (232, 172, 110, 240)
-        pill_tint = (32, 24, 22, 155)
+        card_tint = (24, 20, 20, 138)
+        b_top = (255, 240, 224, 88)
+        b_bot = (212, 168, 120, 28)
+        icon_col = (250, 246, 242, 245)
+        accent = (232, 176, 114, 240)
+        pill_tint = (255, 255, 255, 26)
 
     # Right translucent info card
-    base = draw_glass_card(base, (490, 198, 778, 308), 22, card_tint, b_top, b_bot, blur_r=16)
+    base = draw_glass_card(base, (490, 198, 778, 308), 22, card_tint, b_top, b_bot, blur_r=18)
+
+    # Subtle 360° turntable arc indicator right under the Kwid tires
+    td = ImageDraw.Draw(base)
+    ac_dim = (30, 41, 59, 65) if is_light else (255, 255, 255, 65)
+    ac_hi = (37, 99, 235, 190) if is_light else (232, 176, 114, 195)
+    td.arc((112, 294, 384, 344), start=22, end=158, fill=ac_dim, width=2)
+    for k in range(5):
+        ang_x = 186 + k * 31
+        r_d = 3 if k == 2 else 2
+        td.ellipse((ang_x - r_d, 340 - r_d, ang_x + r_d, 340 + r_d), fill=ac_hi if k == 2 else ac_dim)
 
     # Top theme toggle pill (Sun in dark mode / Moon in light mode)
-    base = draw_glass_card(base, (582, 14, 636, 46), 14, pill_tint, b_top, b_bot, blur_r=10, shadow=False)
+    base = draw_glass_card(base, (582, 14, 636, 46), 16, pill_tint, b_top, b_bot, blur_r=10, shadow=False)
     base.alpha_composite(make_icon_hi("sun" if not is_light else "moon", 20, icon_col), (599, 20))
 
     # Top-right Bluetooth + signal + battery icons (4x crisp!)
@@ -156,10 +166,10 @@ def build_stage_bg(raw_img: Image.Image, theme: str) -> Image.Image:
     d.rounded_rectangle((708, 23, 730, 35), radius=2, outline=icon_col, width=1)
     d.rectangle((731, 26, 733, 32), fill=icon_col)
     d.rounded_rectangle((711, 26, 724, 32), radius=1, fill=(52, 211, 153, 240))
-    d.line([(708, 92), (708, 166)], fill=(accent[0], accent[1], accent[2], 140), width=1)
+    d.line([(708, 92), (708, 166)], fill=(accent[0], accent[1], accent[2], 125), width=1)
 
     # Bottom-left Now Playing frosted glass bar
-    base = draw_glass_card(base, (22, 358, 478, 456), 24, card_tint, b_top, b_bot, blur_r=18)
+    base = draw_glass_card(base, (22, 358, 478, 456), 24, card_tint, b_top, b_bot, blur_r=20)
     pbg = os.path.join(ASSETS, "kwid_player_bg.jpg")
     if os.path.exists(pbg):
         art_im = ImageOps.fit(Image.open(pbg).convert("RGB"), (64, 64), Image.LANCZOS).convert("RGBA")
@@ -172,27 +182,28 @@ def build_stage_bg(raw_img: Image.Image, theme: str) -> Image.Image:
     base.alpha_composite(make_icon_hi("play", 24, icon_col), (342, 395))
     base.alpha_composite(make_icon_hi("next", 22, icon_col), (398, 396))
     d = ImageDraw.Draw(base)
-    d.line([(434, 378), (434, 436)], fill=(icon_col[0], icon_col[1], icon_col[2], 45), width=1)
+    d.line([(434, 378), (434, 436)], fill=(icon_col[0], icon_col[1], icon_col[2], 38), width=1)
     base.alpha_composite(make_icon_hi("speaker", 22, icon_col), (446, 396))
 
     # Bottom-right 3 tall rounded glass action tiles: Maps | Phone | Apps
     xs = (494, 592, 690)
     kinds = ("nav", "phone", "apps")
     for bx, k in zip(xs, kinds):
-        base = draw_glass_card(base, (bx, 358, bx + 86, 456), 22, card_tint, b_top, b_bot, blur_r=16)
+        base = draw_glass_card(base, (bx, 358, bx + 86, 456), 22, card_tint, b_top, b_bot, blur_r=18)
         base.alpha_composite(make_icon_hi(k, 30, icon_col), (bx + 28, 380))
 
     return base.convert("RGB")
 
 
 def main() -> None:
+    from gen_ui_v4 import build_player_bg
     os.makedirs(OUT, exist_ok=True)
     # Remove old 4-photo frames
     for old in os.listdir(OUT):
         if old.startswith("home_dark_") or old.startswith("home_light_"):
             os.remove(os.path.join(OUT, old))
 
-    print("Generating 10-frame REAL 360° White Kwid 1.0 RXT turntable (Dark + Light)...")
+    print("Generating v6.0 10-frame REAL 360° White Kwid + CarPlay Apps + Glass Player (Dark + Light)...")
     sheet_d = Image.new("RGB", (W * 5 // 2, H * 2 // 2))
     sheet_l = Image.new("RGB", (W * 5 // 2, H * 2 // 2))
 
@@ -204,25 +215,29 @@ def main() -> None:
             out_im = build_stage_bg(raw, theme)
             with open(os.path.join(OUT, f"spin_{pfx}_{idx}.raw"), "wb") as f:
                 f.write(to_rgb565_bytes(out_im))
-            # Save contact sheet thumbnail (400x240)
             col = idx % 5
             row = idx // 5
             sheet.paste(out_im.resize((W // 2, H // 2), Image.LANCZOS), (col * (W // 2), row * (H // 2)))
-            if idx == 2:  # Front-Right 3/4 hero angle
-                out_im.save(os.path.join(PREVIEW, f"v5_home_{theme}_hero.png"))
+            if idx == 2:
+                out_im.save(os.path.join(PREVIEW, f"v6_home_{theme}_hero.png"))
                 saved_for_apps[theme] = out_im
         print(f"  [{idx+1}/10] {fn} done")
 
-    sheet_d.save(os.path.join(PREVIEW, "v5_turntable_dark_sheet.png"))
-    sheet_l.save(os.path.join(PREVIEW, "v5_turntable_light_sheet.png"))
+    sheet_d.save(os.path.join(PREVIEW, "v6_turntable_dark_sheet.png"))
+    sheet_l.save(os.path.join(PREVIEW, "v6_turntable_light_sheet.png"))
 
-    # Update Apps drawer backgrounds using the real White Kwid hero frame!
     for theme in ("dark", "light"):
         apps_im = build_apps_overlay(saved_for_apps[theme], theme)
         with open(os.path.join(OUT, f"apps_{theme}.raw"), "wb") as f:
             f.write(to_rgb565_bytes(apps_im))
+        apps_im.save(os.path.join(PREVIEW, f"v6_apps_{theme}.png"))
 
-    print("All 20 real-photo 360° turntable frames + Apps drawers generated!")
+        p_im = build_player_bg(theme)
+        with open(os.path.join(OUT, f"player_{theme}.raw"), "wb") as f:
+            f.write(to_rgb565_bytes(p_im))
+        p_im.save(os.path.join(PREVIEW, f"v6_player_{theme}.png"))
+
+    print("All v6.0 Home turntable, CarPlay Apps Drawer, and Glass Player assets generated!")
 
 
 if __name__ == "__main__":

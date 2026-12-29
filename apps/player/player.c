@@ -97,6 +97,15 @@ void *memset(void *d, int c, unsigned int n) {
 }
 
 void *memcpy(void *d, const void *s, unsigned int n) {
+    if (!(((U)d | (U)s | n) & 3u)) {
+        U *dw = (U *)d; const U *sw = (const U *)s; U nw = n >> 2;
+        while (nw >= 4) {
+            dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+            dw += 4; sw += 4; nw -= 4;
+        }
+        while (nw--) *dw++ = *sw++;
+        return d;
+    }
     u8 *p = (u8 *)d;
     const u8 *q = (const u8 *)s;
     while (n--) *p++ = *q++;
@@ -175,6 +184,7 @@ static int g_prog_pct = 0;
 static int g_vol_pct = 85;
 static int g_shuffle = 0;
 static int g_show_list = 0;
+static int g_light = 0;
 static int g_list_scroll = 0;
 static int g_bars[NUM_BARS];
 static int g_bar_tgt[NUM_BARS];
@@ -287,103 +297,55 @@ static void fill_fallback_bg(void) {
 static void compose_player(void) {
     memcpy(g_fb, g_bg, SCR_W * SCR_H * 2);
 
-    /* Subtle dark wash for razor-sharp contrast */
-    for (int y = 76; y < SCR_H; y++)
-        fill_rect(0, y, SCR_W, 1, 6, 8, 16, 80 + ((y - 76) * 115) / (SCR_H - 76));
-
-    /* 1. Top floating glass bar */
-    draw_rr(18, 14, 764, 48, 14, 14, 18, 28, 195);
-    draw_rr_border(18, 14, 764, 48, 14, 255, 255, 255, 75);
-
-    /* < HOME pill */
-    draw_rr(28, 21, 98, 34, 9, 36, 42, 58, 215);
-    draw_rr_border(28, 21, 98, 34, 9, 103, 232, 249, 120);
-    draw_tri(40, 38, 47, 30, 54, 38, 255, 255, 255, 240);
-    fill_rect(42, 38, 10, 7, 255, 255, 255, 240);
-
-    /* QUEUE / LIST toggle pill on top right */
-    draw_rr(644, 21, 128, 34, 9, g_show_list ? 14 : 36, g_show_list ? 116 : 42, g_show_list ? 144 : 58, 220);
-    draw_rr_border(644, 21, 128, 34, 9, 103, 232, 249, g_show_list ? 200 : 120);
-
     if (g_show_list) {
-        /* Full interactive Playlist Queue overlay — NEVER draws hero text underneath! */
-        draw_rr(46, 76, 708, 336, 18, 14, 18, 30, 235);
-        draw_rr_border(46, 76, 708, 336, 18, 103, 232, 249, 140);
-        for (int i = 0; i < 6; i++) {
-            int ry = 128 + i * 44;
-            draw_rr(64, ry, 610, 38, 10, 26, 34, 52, 175);
-            draw_rr_border(64, ry, 610, 38, 10, 255, 255, 255, 38);
+        int bg_r = g_light ? 248 : 16, bg_g = g_light ? 250 : 20, bg_b = g_light ? 252 : 30;
+        int row_r = g_light ? 230 : 34, row_g = g_light ? 236 : 42, row_b = g_light ? 244 : 58;
+        draw_rr(38, 84, 724, 222, 24, bg_r, bg_g, bg_b, 238);
+        for (int i = 0; i < 4; i++) {
+            int ry = 122 + i * 42;
+            draw_rr(56, ry, 632, 36, 10, row_r, row_g, row_b, 200);
         }
-        /* Scroll UP / DOWN buttons */
-        draw_rr(688, 128, 52, 126, 12, 26, 38, 58, 220);
-        draw_rr_border(688, 128, 52, 126, 12, 103, 232, 249, 130);
-        draw_tri(702, 198, 726, 198, 714, 182, 200, 245, 255, 240);
-
-        draw_rr(688, 266, 52, 126, 12, 26, 38, 58, 220);
-        draw_rr_border(688, 266, 52, 126, 12, 103, 232, 249, 130);
-        draw_tri(702, 322, 726, 322, 714, 338, 200, 245, 255, 240);
+        draw_rr(698, 122, 46, 78, 12, row_r, row_g, row_b, 220);
+        draw_tri(711, 168, 731, 168, 721, 152, g_light ? 30 : 230, g_light ? 41 : 238, g_light ? 59 : 250, 240);
+        draw_rr(698, 208, 46, 78, 12, row_r, row_g, row_b, 220);
+        draw_tri(711, 240, 731, 240, 721, 256, g_light ? 30 : 230, g_light ? 41 : 238, g_light ? 59 : 250, 240);
     } else {
-        /* 2. Audio-reactive 18-bar visualizer on right-center */
+        /* 1. Lush rounded gradient 18-bar equalizer on right side of frosted glass stage */
         for (int i = 0; i < NUM_BARS; i++) {
             int bh = g_bars[i];
             if (bh < 6) bh = 6;
-            if (bh > 84) bh = 84;
-            int bx = 420 + i * 17;
-            int by = 248 - bh;
-            int glow = 120 + (bh * 120) / 84;
-            draw_rr(bx, by, 11, bh, 4, 56, 189, 248, glow);
-            fill_rect(bx, by, 11, 3, 210, 250, 255, 235);
+            if (bh > 52) bh = 52;
+            int bx = 258 + i * 26;
+            int by = 284 - bh;
+            int t = (i * 255) / (NUM_BARS - 1);
+            int br = g_light ? (37 + (t * 62) / 255) : (56 + (t * 72) / 255);
+            int bg = g_light ? (99 + (t * 2) / 255) : (189 - (t * 82) / 255);
+            int bb = g_light ? (235 - (t * 10) / 255) : 248;
+            draw_rr(bx, by, 14, bh, 5, br, bg, bb, g_playing ? 225 : 95);
         }
 
-        /* 3. Interactive full-width cyan scrub/progress bar (hit zone y=280..332!) */
-        int bar_x = 68, bar_y = 304, bar_w = 664;
+        /* 2. Sleek full-width seek/progress rail (y=320, generous hit zone!) */
+        int bar_x = 62, bar_y = 322, bar_w = 676;
         int fill_w = (bar_w * g_prog_pct) / 100;
         if (fill_w < 0) fill_w = 0; else if (fill_w > bar_w) fill_w = bar_w;
-        draw_rr(bar_x, bar_y, bar_w, 8, 4, 255, 255, 255, 68);
-        if (fill_w > 0) draw_rr(bar_x, bar_y, fill_w, 8, 4, 103, 232, 249, 255);
-        fill_circle(bar_x + fill_w, bar_y + 4, 15, 103, 232, 249, 80);
-        fill_circle(bar_x + fill_w, bar_y + 4, 9, 224, 247, 255, 255);
+        draw_rr(bar_x, bar_y, bar_w, 6, 3, g_light ? 148 : 255, g_light ? 163 : 255, g_light ? 184 : 255, g_light ? 95 : 58);
+        if (fill_w > 0) draw_rr(bar_x, bar_y, fill_w, 6, 3, 56, 189, 248, 255);
+        fill_circle(bar_x + fill_w, bar_y + 3, 12, 56, 189, 248, 75);
+        fill_circle(bar_x + fill_w, bar_y + 3, 7, 255, 255, 255, 255);
 
-        /* 4. Transport buttons: SHUFFLE | PREV | PLAY/PAUSE | NEXT | VOL- | VOL+ */
-        /* Shuffle pill */
-        draw_rr(126, 356, 104, 38, 12, g_shuffle ? 14 : 20, g_shuffle ? 116 : 26, g_shuffle ? 144 : 38, 215);
-        draw_rr_border(126, 356, 104, 38, 12, g_shuffle ? 125 : 255, g_shuffle ? 232 : 255, g_shuffle ? 255 : 255, g_shuffle ? 190 : 85);
-
-        /* Prev */
-        fill_circle(316, 374, 24, 18, 24, 36, 210);
-        ring_circle(316, 374, 24, 1, 255, 255, 255, 130);
-        draw_tri(324, 365, 324, 383, 311, 374, 255, 255, 255, 255);
-        fill_rect(308, 365, 3, 18, 255, 255, 255, 255);
-
-        /* Big Play / Pause */
-        fill_circle(400, 374, 35, 56, 189, 248, 60);
-        fill_circle(400, 374, 30, 14, 22, 36, 235);
-        ring_circle(400, 374, 31, 2, 125, 232, 255, 255);
-        if (g_playing) {
-            fill_rect(390, 361, 7, 26, 255, 255, 255, 255);
-            fill_rect(403, 361, 7, 26, 255, 255, 255, 255);
-        } else {
-            draw_tri(392, 359, 392, 389, 417, 374, 255, 255, 255, 255);
+        /* 3. Shuffle active pill highlight (subtle, no wireframe border!) */
+        if (g_shuffle) {
+            draw_rr(62, 356, 112, 40, 20, 56, 189, 248, 95);
         }
 
-        /* Next */
-        fill_circle(484, 374, 24, 18, 24, 36, 210);
-        ring_circle(484, 374, 24, 1, 255, 255, 255, 130);
-        draw_tri(476, 365, 476, 383, 489, 374, 255, 255, 255, 255);
-        fill_rect(489, 365, 3, 18, 255, 255, 255, 255);
-
-        /* Volume - / + pills */
-        draw_rr(566, 356, 62, 38, 12, 20, 26, 38, 215);
-        draw_rr_border(566, 356, 62, 38, 12, 103, 232, 249, 125);
-        draw_rr(678, 356, 62, 38, 12, 20, 26, 38, 215);
-        draw_rr_border(678, 356, 62, 38, 12, 103, 232, 249, 125);
+        /* 4. Crisp Play / Pause glyph right over the glossy gradient hero circle (cx=400, cy=376) */
+        if (g_playing) {
+            fill_rect(390, 362, 7, 28, 255, 255, 255, 255);
+            fill_rect(403, 362, 7, 28, 255, 255, 255, 255);
+        } else {
+            draw_tri(391, 360, 391, 392, 417, 376, 255, 255, 255, 255);
+        }
     }
-
-    /* 5. Bottom floating pill dock */
-    draw_rr(180, 424, 440, 40, 14, 14, 18, 28, 210);
-    draw_rr_border(180, 424, 440, 40, 14, 255, 255, 255, 75);
-    draw_rr(400, 428, 96, 32, 10, 103, 232, 249, 55);
-    draw_rr_border(400, 428, 96, 32, 10, 103, 232, 249, 150);
 }
 
 #ifdef HOST_PREVIEW
@@ -1055,9 +1017,14 @@ static void paint_all(H dc) {
     memcpy(g_dib, g_fb, SCR_W * SCR_H * 2);
     F(iSetBkMode, int(*)(H, int))(g_memdc, 1);
 
-    /* Top bar labels (drawn OFFSCREEN on g_memdc -> ZERO FLICKER!) */
-    draw_txt(g_memdc, g_fnt_tiny, 62, 21, 60, 34, u"HOME", 0x00FFFFFFu, 0x25);
-    draw_txt(g_memdc, g_fnt_sub, 142, 21, 140, 34, u"USB Media", 0x00E5DCE0u, 0x24);
+    U c_main = g_light ? 0x00241810u : 0x00FFFFFFu;
+    U c_sub  = g_light ? 0x00645040u : 0x00CBD5E1u;
+    U c_acc  = g_light ? 0x00EB6325u : 0x00F8BD38u; /* BGR: blue in light, sky cyan in dark */
+    U c_dim  = g_light ? 0x00807060u : 0x0094A3B8u;
+
+    /* Top bar labels */
+    draw_txt(g_memdc, g_fnt_tiny, 30, 22, 92, 32, u"<  HOME", c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_sub, 142, 22, 140, 32, u"USB Media", c_sub, 0x24);
 
     SYSTEMTIME st; memset(&st, 0, sizeof(st));
     F(iGetLocalTime, void(*)(SYSTEMTIME *))(&st);
@@ -1067,39 +1034,41 @@ static void paint_all(H dc) {
     clk[2] = ':';
     clk[3] = (wchar_t)('0' + st.minute / 10); clk[4] = (wchar_t)('0' + st.minute % 10);
     clk[5] = 0;
-    draw_txt(g_memdc, g_fnt_bar, 320, 18, 160, 26, clk, 0x00FFFFFFu, 0x25);
+    draw_txt(g_memdc, g_fnt_bar, 320, 17, 160, 24, clk, c_main, 0x25);
     wchar_t cnt_lbl[32]; fmt_u_w(cnt_lbl, (U)g_track_cnt);
     int cl = wlen(cnt_lbl);
     wcpy(cnt_lbl + cl, g_track_cnt == 1 ? u" Track" : u" Tracks", 32 - cl);
-    draw_txt(g_memdc, g_fnt_tiny, 320, 42, 160, 14, cnt_lbl, 0x00CBD5E1u, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 320, 40, 160, 16, cnt_lbl, c_dim, 0x25);
 
-    draw_txt(g_memdc, g_fnt_tiny, 644, 21, 128, 34, g_show_list ? u"NOW PLAYING" : u"PLAYLIST", 0x00FFFFFFu, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 648, 22, 122, 32, g_show_list ? u"NOW PLAYING" : u"PLAYLIST", c_main, 0x25);
 
     if (g_show_list) {
-        draw_txt(g_memdc, g_fnt_artist, 66, 90, 560, 28, g_track_cnt ? u"USB Music Queue (Tap to play)" : u"No .MP3 / .WAV files found on \\MD\\", 0x00FCE37Du, 0x24);
-        for (int i = 0; i < 6; i++) {
+        draw_txt(g_memdc, g_fnt_artist, 60, 92, 620, 26, g_track_cnt ? u"USB Music Queue" : u"No .MP3 / .WAV files found on \\MD\\", c_acc, 0x24);
+        for (int i = 0; i < 4; i++) {
             int idx = g_list_scroll + i;
             if (idx >= g_track_cnt) break;
-            int ry = 128 + i * 44;
+            int ry = 122 + i * 42;
             wchar_t row[80];
             row[0] = (idx == g_cur_idx) ? '>' : ' ';
             row[1] = ' ';
             wcpy(row + 2, g_tracks[idx], 62);
             int rl = wlen(row);
             wcpy(row + rl, g_track_is_mp3[idx] ? u"  [MP3]" : u"  [WAV]", 80 - rl);
-            draw_txt(g_memdc, g_fnt_sub, 82, ry, 580, 38, row, (idx == g_cur_idx) ? 0x00F9E867u : 0x00FFFFFFu, 0x24);
+            draw_txt(g_memdc, g_fnt_sub, 72, ry, 606, 36, row, (idx == g_cur_idx) ? c_acc : c_main, 0x24);
         }
     } else {
-        /* Hero track info (honest — never shows fake song name!) */
+        /* Hero track info cleanly right of the rounded album art inside the glass stage */
         const wchar_t *title = g_track_cnt ? g_tracks[g_cur_idx] : u"No Music Found";
-        draw_txt(g_memdc, g_fnt_title, 68, 126, 340, 88, title, 0x00FFFFFFu, 0x10 /* DT_WORDBREAK */);
-        draw_txt(g_memdc, g_fnt_artist, 68, 214, 340, 26,
-            g_track_cnt ? (g_cur_is_mp3 ? u"USB MP3  (Helix)" : u"USB WAV  (PCM)") : u"Add .MP3 or .WAV to USB",
-            0x00F9E867u, 0x24);
-        draw_txt(g_memdc, g_fnt_sub, 68, 246, 340, 22, g_sub_msg, 0x00E1D5CBu, 0x24);
-        draw_txt(g_memdc, g_fnt_tiny, 68, 270, 340, 18, g_diag_line, 0x0099D334u, 0x24);
+        draw_txt(g_memdc, g_fnt_title, 258, 108, 474, 78, title, c_main, 0x10 /* DT_WORDBREAK */);
+        draw_txt(g_memdc, g_fnt_artist, 258, 184, 474, 24,
+            g_track_cnt ? (g_cur_is_mp3 ? u"USB Audio  -  MP3" : u"USB Audio  -  WAV") : u"Add .MP3 or .WAV to USB",
+            c_acc, 0x24);
+        draw_txt(g_memdc, g_fnt_sub, 258, 210, 474, 20, g_sub_msg, c_sub, 0x24);
+        /* Hide ugly debug telemetry line once audio works cleanly! */
+        if (g_track_cnt > 0 && (g_d_open != 0 || g_d_prep != 0 || g_d_wr != 0))
+            draw_txt(g_memdc, g_fnt_tiny, 258, 232, 474, 16, g_diag_line, 0x0040A0FFu, 0x24);
 
-        /* Elapsed / total time */
+        /* Elapsed / total time neatly under the seek rail */
         U tot_s = 0, cur_s = 0;
         if (g_cur_is_mp3 && g_mp3_bitrate >= 8) {
             U bps = (U)(g_mp3_bitrate / 8);
@@ -1112,21 +1081,21 @@ static void paint_all(H dc) {
         wchar_t tcur[8], ttot[8];
         fmt_mmss(tcur, cur_s);
         fmt_mmss(ttot, tot_s);
-        draw_txt(g_memdc, g_fnt_tiny, 68, 322, 80, 18, tcur, 0x00D8DEE9u, 0x24);
-        draw_txt(g_memdc, g_fnt_tiny, 652, 322, 80, 18, ttot, 0x00D8DEE9u, 0x26);
+        draw_txt(g_memdc, g_fnt_tiny, 62, 333, 80, 16, tcur, c_dim, 0x24);
+        draw_txt(g_memdc, g_fnt_tiny, 658, 333, 80, 16, ttot, c_dim, 0x26);
 
-        draw_txt(g_memdc, g_fnt_tiny, 126, 356, 104, 38, g_shuffle ? u"SHUFFLE ON" : u"SHUFFLE", 0x00FFFFFFu, 0x25);
-        draw_txt(g_memdc, g_fnt_sub, 566, 356, 62, 38, u"VOL -", 0x00FCE37Du, 0x25);
+        draw_txt(g_memdc, g_fnt_tiny, 62, 356, 112, 40, g_shuffle ? u"SHUFFLE ON" : u"SHUFFLE", c_main, 0x25);
+        draw_txt(g_memdc, g_fnt_sub, 586, 356, 48, 40, u"VOL -", c_acc, 0x25);
         wchar_t vp[10]; fmt_u_w(vp, (U)g_vol_pct); int vl = wlen(vp); vp[vl++] = '%'; vp[vl] = 0;
-        draw_txt(g_memdc, g_fnt_tiny, 628, 356, 50, 38, vp, 0x00FFFFFFu, 0x25);
-        draw_txt(g_memdc, g_fnt_sub, 678, 356, 62, 38, u"VOL +", 0x00FCE37Du, 0x25);
+        draw_txt(g_memdc, g_fnt_tiny, 634, 356, 52, 40, vp, c_main, 0x25);
+        draw_txt(g_memdc, g_fnt_sub, 686, 356, 48, 40, u"VOL +", c_acc, 0x25);
     }
 
     /* Bottom pill dock */
-    draw_txt(g_memdc, g_fnt_tiny, 188, 424, 108, 40, u"Maps",       0x00CBD5E1u, 0x25);
-    draw_txt(g_memdc, g_fnt_tiny, 296, 424, 100, 40, u"Radio / BT", 0x00CBD5E1u, 0x25);
-    draw_txt(g_memdc, g_fnt_tiny, 400, 424, 96,  40, u"Music",      0x00FFFFFFu, 0x25);
-    draw_txt(g_memdc, g_fnt_tiny, 500, 424, 110, 40, u"Home",       0x00CBD5E1u, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 188, 422, 108, 40, u"Maps",       c_dim,  0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 296, 422, 100, 40, u"Radio / BT", c_dim,  0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 400, 422, 96,  40, u"Music",      c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 500, 422, 110, 40, u"Home",       c_dim,  0x25);
 
     /* Single atomic screen blit -> ZERO FLICKER! */
     F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
@@ -1145,10 +1114,10 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     }
     case 0x0201: { /* WM_LBUTTONDOWN */
         int x = lp & 0xFFFF, y = (lp >> 16) & 0xFFFF;
-        if (!g_show_list && x >= 54 && x < 746 && y >= 280 && y < 332) {
+        if (!g_show_list && x >= 50 && x < 750 && y >= 306 && y < 346) {
             g_seeking = 1;
             F(iSetCapture, H(*)(H))(h);
-            seek_pct(((x - 68) * 100) / 664);
+            seek_pct(((x - 62) * 100) / 676);
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;
         }
@@ -1157,7 +1126,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     case 0x0200: { /* WM_MOUSEMOVE */
         if (g_seeking) {
             int x = (short)(lp & 0xFFFF);
-            seek_pct(((x - 68) * 100) / 664);
+            seek_pct(((x - 62) * 100) / 676);
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
         }
         return 0;
@@ -1175,13 +1144,13 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             if (x >= 638 && x < 778) { g_show_list = !g_show_list; F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
         }
         /* Playlist Queue clicks */
-        if (g_show_list && y >= 120 && y < 400) {
-            if (x >= 682 && x < 748) {
-                if (y < 260) { g_list_scroll -= 4; if (g_list_scroll < 0) g_list_scroll = 0; }
-                else { if (g_list_scroll + 6 < g_track_cnt) g_list_scroll += 4; }
-            } else if (x >= 60 && x < 678) {
-                int row = (y - 128) / 44;
-                if (row >= 0 && row < 6 && g_list_scroll + row < g_track_cnt) {
+        if (g_show_list && y >= 118 && y < 296) {
+            if (x >= 694 && x < 750) {
+                if (y < 204) { g_list_scroll -= 3; if (g_list_scroll < 0) g_list_scroll = 0; }
+                else { if (g_list_scroll + 4 < g_track_cnt) g_list_scroll += 3; }
+            } else if (x >= 52 && x < 690) {
+                int row = (y - 122) / 42;
+                if (row >= 0 && row < 4 && g_list_scroll + row < g_track_cnt) {
                     g_show_list = 0;
                     start_track(g_list_scroll + row);
                 }
@@ -1190,18 +1159,18 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             return 0;
         }
         /* Transport buttons */
-        if (!g_show_list && y >= 338 && y < 414) {
-            if (x >= 122 && x < 236) g_shuffle = !g_shuffle;
-            else if (x >= 286 && x < 346) next_track(-1);
-            else if (x >= 364 && x < 438) toggle_play();
-            else if (x >= 454 && x < 514) next_track(1);
-            else if (x >= 560 && x < 632) { g_vol_pct -= 10; if (g_vol_pct < 0) g_vol_pct = 0; apply_volume(); }
-            else if (x >= 674 && x < 746) { g_vol_pct += 10; if (g_vol_pct > 100) g_vol_pct = 100; apply_volume(); }
+        if (!g_show_list && y >= 340 && y < 412) {
+            if (x >= 56 && x < 180) g_shuffle = !g_shuffle;
+            else if (x >= 282 && x < 346) next_track(-1);
+            else if (x >= 360 && x < 440) toggle_play();
+            else if (x >= 454 && x < 518) next_track(1);
+            else if (x >= 580 && x < 642) { g_vol_pct -= 10; if (g_vol_pct < 0) g_vol_pct = 0; apply_volume(); }
+            else if (x >= 678 && x < 742) { g_vol_pct += 10; if (g_vol_pct > 100) g_vol_pct = 100; apply_volume(); }
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;
         }
         /* Bottom dock */
-        if (y >= 420 && y < 470) {
+        if (y >= 418 && y < 468) {
             if (x >= 184 && x < 296) { audio_stop(); launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE"); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
             else if (x >= 296 && x < 400) { audio_stop(); launch_app(u"\\Storage Card\\System\\AppMain.exe", 0); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
             else if (x >= 496 && x < 620) { audio_stop(); g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
@@ -1255,8 +1224,9 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     char tc = '0';
     H tf = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\MD\\KWID\\theme.txt", 0x80000000u, 1, 0, 3, 0, 0);
     if (tf != (H)-1) { U tg = 0; F(iReadFile, int(*)(H, void *, U, U *, void *))(tf, &tc, 1, &tg, 0); F(iCloseHandle, int(*)(H))(tf); }
-    const wchar_t *p1 = (tc == '1') ? u"\\MD\\KWID\\player_light.raw" : u"\\MD\\KWID\\player_dark.raw";
-    const wchar_t *p2 = (tc == '1') ? u"\\Storage Card4\\KWID\\player_light.raw" : u"\\Storage Card4\\KWID\\player_dark.raw";
+    g_light = (tc == '1');
+    const wchar_t *p1 = g_light ? u"\\MD\\KWID\\player_light.raw" : u"\\MD\\KWID\\player_dark.raw";
+    const wchar_t *p2 = g_light ? u"\\Storage Card4\\KWID\\player_light.raw" : u"\\Storage Card4\\KWID\\player_dark.raw";
     H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(p1, 0x80000000u, 1, 0, 3, 0, 0);
     if (f == (H)-1) f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(p2, 0x80000000u, 1, 0, 3, 0, 0);
     if (f != (H)-1) {

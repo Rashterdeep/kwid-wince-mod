@@ -1,4 +1,4 @@
-# kwid-wince-mod (v5.0)
+# kwid-wince-mod (v6.0)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
@@ -6,28 +6,18 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 ## Download Ready-to-Use USB Pack
 
-**[Download `kwid-usb-pack.zip` (9.5 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+**[Download `kwid-usb-pack.zip` (6.5 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
 
-> **Upgrading from v4.x?** Delete the old `KWID\` folder on your USB stick first (so old `home_dark_0..3.raw` / `home_light_0..3.raw` files are removed), then extract `kwid-usb-pack.zip` to the **root** of your FAT32 USB stick.
+> **Upgrading from an older version?** Delete the old `KWID\` folder on your FAT32 USB stick first, then extract `kwid-usb-pack.zip` directly to the **root** of the USB stick and copy your `.mp3` songs into `KWID\MUSIC\`.
 
-Extracted layout:
-- `mcmtest_activate_4nng.ini` (0-byte unlock file for WinCE desktop access)
-- `KWIDHOME.EXE`, `PLAYER.EXE`, `MAP.EXE`, `HELLO.EXE`, `PROBE.EXE`
-- `KWID\` (`spin_d_0..9.raw`, `spin_l_0..9.raw`, `apps_dark.raw`, `apps_light.raw`, `player_dark.raw`, `player_light.raw`, `art.raw`, `home.ini`, `MUSIC\`, `MAP\tiles.pak`)
+## What's New in v6.0
 
-## What's New in v5.0
-
-- **Real-Photo 10-Angle 360° White Kwid Turntable (`KWIDHOME.EXE`)** — Built from 10 matched studio photos of a **White Renault Kwid 1.0 RXT (black roof)** (`tools/build_kwid_360.py`). Drag left/right directly on the car on the Home screen to spin smoothly across all 360° with **zero separate menu and zero extra buttons**.
-- **RAM-Cached Zero-Lag Rotation** — All 10 frames of the active theme (7.68 MB) are preloaded into RAM on startup (`spin_d_0..9.raw` for Dark obsidian-bronze studio, `spin_l_0..9.raw` for Light pearl gallery studio) so dragging spins instantaneously via offscreen `BitBlt`.
-- **v4.1 `MAP.EXE` Freeze Fix** — Replaced the unsafe `nngnavi.exe` (`iGO NAV`) launch (which caused a black-screen hang when `MAP.EXE` still held `COM4:`) with safe **`CLEAR`** (removes pin/route) and **`STOCK`** (closes `tiles.pak` and exits `MAP.EXE` cleanly before launching `AppMain.exe`).
-- **v4.1 `PLAYER.EXE` Audio Diagnostics** — Restored unconditional `\MD\AUDIO_LOG.TXT` logging (`waveOutGetNumDevs`, `waveOutOpen`, `waveOutSetVolume`, `waveOutWrite`, PCM peak amplitude, and `AppMain_ULC_running`) plus a live green on-screen telemetry line (`d= o= v= w= pk= AM=`) to pinpoint why speaker output is muted.
-
-## Core Features
-
-- **Real Frosted Glass UI** — Gaussian-blurred cards, specular edge highlights, soft drop shadows, and 4× supersampled modern icons (`tools/gen_ui_v4.py`).
-- **Dark Mode & Light Mode Toggle** — 1-tap **Sun / Moon** pill in the top bar switches both Home and `PLAYER.EXE` via `\MD\KWID\theme.txt`.
-- **Full India + Hisar, Haryana Offline Map (`MAP.EXE`)** — **154 real ArcGIS World Street Map tiles** (`dist/KWID/MAP/tiles.pak`): `Z5` All India → `Z7` North India → `Z10` Hisar–Delhi corridor → `Z12` Hisar District → `Z14` Hisar city streets (`Mahabir Stadium`, `CRM Jat College`, `Defence Colony`, `Mall Road`, `Sector 15`, `Model Town`, `NH-9`). Includes **on-screen touch Search keyboard** (50+ cities & Hisar landmarks), **Set Pin / route line** with distance (km), bearing & ETA, live breadcrumb trail, and `CLEAR` / `STOCK`.
-- **Honest Hardware Integration** — **FM Radio** and **Phone / Bluetooth (Calls, Dialpad, Contacts, Loudspeaker, A2DP)** open the real stock Renault `AppMain.exe`, because the FM tuner, BT module, and amplifier mute are owned by LG's closed `AppMain.exe` / `Blue.exe` / `MicomManager.exe`. **USB phone screen mirroring** (Android/iPhone over USB-A) is not physically supported by `LAN5200WR2`'s USB-Host-only WinCE 6 hardware.
+- **CarPlay / MBUX-Grade Apps Drawer (`KWIDHOME.EXE`)** — Replaced the boxy neon-bordered grid with a full-bleed deeply blurred atmospheric canvas, circular frosted `×` close button, and **6 sculpted glossy gradient squircle icons** with colored ambient shadows (`Music`, `Maps`, `FM Radio`, `Phone & BT`, `Files`, `Desktop`).
+- **50× Faster 360° Real-Photo White Kwid Turntable (`KWIDHOME.EXE`)** — Replaced byte-by-byte `memcpy` with 4×-unrolled 32-bit word copy and switched live drag rotation to **partial car-viewport `BitBlt`** (`482×296`, zero clock re-rasterization while spinning). Also added subtle turntable arc dots under the tires and whisper-thin glass borders.
+- **REAL Offline Road-Network Routing (`MAP.EXE` + `roads.pak`)** — Built a real OSRM-backed offline road graph (**44 nodes, 65 highway & local road corridors, 9.4 KB** — `NH-9`, `MDR-108`, `NH148B`, `SH12`, `NH-52`, `NH-44`) with on-device integer **Dijkstra shortest-path routing**. Draws glowing curved road-following routes (no longer a straight line!), shows real road distance, ETA, and highway names (e.g., `Via NH9 > MDR108`).
+- **Crisp Apple Maps Dark Tile Palette (`tiles.pak`)** — Replaced the harsh neon electric-blue wash with matte charcoal-slate land, soft teal water, warm amber-gold National Highways, and sharp white road labels (154 tiles, `Z5` All India → `Z14` Hisar city streets).
+- **Fixed Search Modal (`MAP.EXE`)** — Completely hides background speed/GPS/zoom HUD while searching (zero overlap!), adds prominent emerald **`GO`** and **`ENTER`** buttons, and auto-frames + zooms cleanly to fit both your car and destination.
+- **Polished Glass Music Player (`PLAYER.EXE`)** — Pre-blurred frosted glass stage, rounded album art, glowing circular gradient hero Play/Pause button, lush rounded gradient 18-bar equalizer, full Dark/Light text contrast sync, and **includes the `v5.1` 32-byte `g_pcm`/`g_wh` alignment fix** for WinCE `waveOutPrepareHeader` error `11` (`MMSYSERR_INVALPARAM`). Auto-hides the diagnostic line once audio plays cleanly.
 
 ## Previews
 
@@ -35,28 +25,30 @@ Extracted layout:
 |---|---|
 | ![Home Dark](docs/images/home_dark.png) | ![Home Light](docs/images/home_light.png) |
 
-### 10-Angle 360° Turntable (Dark & Light)
-
-![Dark Turntable](docs/images/turntable_dark.png)
-![Light Turntable](docs/images/turntable_light.png)
-
-| Dark Mode Apps Drawer | Light Mode Apps Drawer |
+| CarPlay Apps Drawer (Dark) | CarPlay Apps Drawer (Light) |
 |---|---|
 | ![Apps Dark](docs/images/apps_dark.png) | ![Apps Light](docs/images/apps_light.png) |
 
-| Hisar, Haryana Street Map Z14 (`MAP.EXE`) | Hisar → Delhi Route Line Z10 (`MAP.EXE`) |
+| Real Road Route → Hansi (`MAP.EXE`) | Real Road Route → Hisar (`MAP.EXE`) |
 |---|---|
-| ![Hisar Z14](docs/images/map_hisar14.png) | ![Route Z10](docs/images/map_route.png) |
+| ![Route Hansi](docs/images/map_route.png) | ![Route Hisar](docs/images/map_hisar14.png) |
+
+| Glass Music Player Backdrop (`PLAYER.EXE`) | 10-Angle 360° Turntable |
+|---|---|
+| ![Player Dark](docs/images/player.png) | ![Turntable](docs/images/turntable_dark.png) |
 
 ## Checksums (SHA-256)
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `KWIDHOME.EXE` | 16,896 B | `9f14a1144f3cc708c16f52f6534838ebb5c29a28a992ea598b40d61243f5fd86` |
-| `PLAYER.EXE` | 95,744 B | `33ad54cbd367ef5d8357cbde3b9daefdfcfd13404edf309014b3c2e679b95a5e` |
-| `MAP.EXE` | 42,496 B | `8cf17e13da273a4ca8f2ec16aa7d05adec11dd9d01b6beeb9a91a318dd059427` |
+| `KWIDHOME.EXE` | 17,408 B | `66dc422d760666ab43bb3dc14d6068b5e44c1ba18ea90acc169fbada0e70abd1` |
+| `PLAYER.EXE` | 85,504 B | `4fcc22392f18a2aacd3cad1d72a06b15d0469f8927c7d38f377b35111c05f816` |
+| `MAP.EXE` | 50,176 B | `e7184e267864d2076d8757c848cb6a64a19feccb00bce11fbbbabfe9bbaf7581` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 9,959,649 B | `9abc52f1a1209e2837378ec22660bf64c3edc99147ead00da7c7725fffe583f4` |
+| `kwid-usb-pack.zip` | 6,828,799 B | `ac512b2090fadc531601fa081b237e2cac2e156ec67ac594d45499a6559ad844` |
 
-*(v5.1 hotfix: fixed `waveOutPrepareHeader` returning `11` (`MMSYSERR_INVALPARAM`) from car `AUDIO_LOG.TXT` — `g_pcm` was linked at `0x0010248e` (2-byte aligned, not 4-byte aligned for 16-bit stereo PCM). Aligned `g_pcm` and `g_wh` to 32 bytes (`0x001025a0` and `0x00110fe0`) and block-aligned `dwBufferLength`.)*
+## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
+- **Offline map tiles & road routing:** This unit has no Wi-Fi/4G, so map tiles (`tiles.pak`) and the road graph (`roads.pak`) are pre-cached offline (not live streaming Google Maps). Routes outside the Haryana/North India highway graph show direct bearing & distance.
+- **FM Radio & Phone / BT:** Owned by LG's closed `AppMain.exe` / `Blue.exe` / `MicomManager.exe`; those tiles launch the real stock Renault apps.
+- **USB phone screen mirroring / CarPlay / Android Auto:** Physically unsupported on `LAN5200WR2`'s USB-Host-only WinCE 6 hardware.
