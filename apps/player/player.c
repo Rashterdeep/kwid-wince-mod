@@ -433,8 +433,8 @@ static U g_byte_rate = 0, g_samples_rate = 44100;
 static int g_chans = 2, g_cur_is_mp3 = 0, g_mp3_bitrate = 128000;
 static int g_audio_paused = 0;
 
-static WAVEHDR g_wh[OUT_BUFS];
-static short g_pcm[OUT_BUFS][OUT_BUF_SZ / 2];
+static WAVEHDR g_wh[OUT_BUFS] __attribute__((aligned(32)));
+static short g_pcm[OUT_BUFS][OUT_BUF_SZ / 2] __attribute__((aligned(32)));
 static u8 g_hdr_prep[OUT_BUFS];
 
 /* Helix MP3 stream state */
@@ -680,17 +680,18 @@ static int mp3_decode_into(short *dst_pcm, int max_shorts, MP3FrameInfo *fi_out)
 }
 
 static wchar_t g_diag_line[80];
-static U g_d_devs = 0, g_d_open = 99, g_d_vol = 99, g_d_wr = 99, g_d_pk = 0, g_d_am = 0;
+static U g_d_devs = 0, g_d_open = 99, g_d_vol = 99, g_d_prep = 99, g_d_wr = 99, g_d_pk = 0, g_d_am = 0;
+static int g_d_logged_err = 0;
 
 static void refresh_diag_line(void) {
-    /* Compact on-screen status: d=1 o=0 v=0 w=0 pk=18420 AM=0 */
+    /* Compact on-screen status: d=2 o=0 p=0 w=0 pk=18420 AM=1 */
     int p = 0; wchar_t num[16];
     const wchar_t *k1 = u"d="; while (*k1) g_diag_line[p++] = *k1++;
     fmt_u_w(num, g_d_devs); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
     const wchar_t *k2 = u" o="; while (*k2) g_diag_line[p++] = *k2++;
     fmt_u_w(num, g_d_open); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
-    const wchar_t *k3 = u" v="; while (*k3) g_diag_line[p++] = *k3++;
-    fmt_u_w(num, g_d_vol); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
+    const wchar_t *k3 = u" p="; while (*k3) g_diag_line[p++] = *k3++;
+    fmt_u_w(num, g_d_prep); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
     const wchar_t *k4 = u" w="; while (*k4) g_diag_line[p++] = *k4++;
     fmt_u_w(num, g_d_wr); for (int i = 0; num[i]; i++) g_diag_line[p++] = num[i];
     const wchar_t *k5 = u" pk="; while (*k5) g_diag_line[p++] = *k5++;
@@ -702,6 +703,9 @@ static void refresh_diag_line(void) {
 
 static void submit_buf(int idx, int bytes) {
     if (bytes <= 0 || !g_hwo) return;
+    int balign = g_chans * 2;
+    if (balign > 0) bytes -= (bytes % balign);
+    if (bytes <= 0) return;
     if (g_hdr_prep[idx]) {
         F(iwaveOutUnprepareHeader, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
         g_hdr_prep[idx] = 0;
@@ -710,6 +714,7 @@ static void submit_buf(int idx, int bytes) {
     g_wh[idx].lpData = (char *)g_pcm[idx];
     g_wh[idx].dwBufferLength = (U)bytes;
     U rc = F(iwaveOutPrepareHeader, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
+    if (idx == 0) g_d_prep = rc;
     if (rc == 0) {
         g_hdr_prep[idx] = 1;
         U wrc = F(iwaveOutWrite, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
@@ -722,16 +727,23 @@ static void submit_buf(int idx, int bytes) {
             g_d_wr = wrc;
             if ((U)peak > g_d_pk) g_d_pk = (U)peak;
             refresh_diag_line();
-            if (idx == 0) {
+            if (idx == 0 && !g_d_logged_err) {
+                g_d_logged_err = 1;
+                log_audio("buf0 lpData_mod32", ((U)g_pcm[0]) & 31u);
+                log_audio("buf0 bytes", (U)bytes);
                 log_audio("buf0 write_rc", wrc);
                 log_audio("buf0 pcm_peak", (U)peak);
             }
         }
         update_viz_from_pcm(g_pcm[idx], bytes / 2);
     } else if (idx == 0) {
-        g_d_wr = rc;
         refresh_diag_line();
-        log_audio("buf0 prepare_rc", rc);
+        if (!g_d_logged_err) {
+            g_d_logged_err = 1;
+            log_audio("buf0 lpData_mod32", ((U)g_pcm[0]) & 31u);
+            log_audio("buf0 bytes", (U)bytes);
+            log_audio("buf0 prepare_rc", rc);
+        }
     }
 }
 
@@ -756,6 +768,10 @@ static void feed_buffer(int idx) {
 static int open_waveout(U rate, int chans, int bits) {
     U devs = F(iwaveOutGetNumDevs, U(*)(void))();
     g_d_devs = devs;
+    g_d_prep = 99;
+    g_d_wr = 99;
+    g_d_pk = 0;
+    g_d_logged_err = 0;
     g_d_am = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"ULC LAUNCHER", 0) != 0) ? 1u : 0u;
     log_audio("waveOutGetNumDevs", devs);
     log_audio("AppMain_ULC_running", g_d_am);

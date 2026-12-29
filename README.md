@@ -53,8 +53,10 @@ Extracted layout:
 | File | Size | SHA-256 |
 |---|---|---|
 | `KWIDHOME.EXE` | 16,896 B | `9f14a1144f3cc708c16f52f6534838ebb5c29a28a992ea598b40d61243f5fd86` |
-| `PLAYER.EXE` | 95,744 B | `1299cf91d734ab9228d43857df0d4a22ee58bbc3b2f7b42828a00c3e09961470` |
+| `PLAYER.EXE` | 95,744 B | `33ad54cbd367ef5d8357cbde3b9daefdfcfd13404edf309014b3c2e679b95a5e` |
 | `MAP.EXE` | 42,496 B | `8cf17e13da273a4ca8f2ec16aa7d05adec11dd9d01b6beeb9a91a318dd059427` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
-| `kwid-usb-pack.zip` | 9,959,541 B | `230b56fed1c3c35bee541a357257b998a0e1ee59e526d546ef1020cf880956b4` |
+| `kwid-usb-pack.zip` | 9,959,649 B | `9abc52f1a1209e2837378ec22660bf64c3edc99147ead00da7c7725fffe583f4` |
+
+*(v5.1 hotfix: fixed `waveOutPrepareHeader` returning `11` (`MMSYSERR_INVALPARAM`) from car `AUDIO_LOG.TXT` — `g_pcm` was linked at `0x0010248e` (2-byte aligned, not 4-byte aligned for 16-bit stereo PCM). Aligned `g_pcm` and `g_wh` to 32 bytes (`0x001025a0` and `0x00110fe0`) and block-aligned `dwBufferLength`.)*
