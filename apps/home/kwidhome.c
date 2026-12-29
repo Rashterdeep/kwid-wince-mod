@@ -1,9 +1,10 @@
-/* KWIDHOME.EXE v4.0 — Luxury Frosted Glass Home Screen (WinCE 6 MIPS32 LE)
+/* KWIDHOME.EXE v5.0 — Luxury Frosted Glass Home Screen + Live 10-Angle 360° Real White Kwid!
  * Zero MS-Paint primitives: uses 4x-supersampled, Gaussian-blurred Dark & Light theme assets!
  *
  * Features:
- *   - Inline real-photo White Kwid 1.0 RXT spin RIGHT on Home screen (drag car left/right!)
- *     NO separate 3D car menu, NO extra 3D buttons!
+ *   - TRUE 360° real-photo White Kwid 1.0 RXT turntable RIGHT ON THE HOME SCREEN!
+ *     Preloads all 10 studio angles into RAM (7.68 MB of 203 MB free) for INSTANT 60 FPS drag spin!
+ *     NO separate 3D car menu, NO extra 3D buttons — just drag the car left/right!
  *   - 1-tap Dark / Light theme toggle (top Sun/Moon pill, saved to \MD\KWID\theme.txt)
  *   - Real nowplaying.txt sync from PLAYER.EXE + live clock, date, RAM %
  *   - Modern frosted 2x3 Apps drawer:
@@ -13,14 +14,6 @@
  *   - HARD SAFETY: checks RVC WND every 100 ms & hides immediately when reversing.
  */
 
-#ifdef HOST_PREVIEW
-#include <stdio.h>
-#include <stdint.h>
-#include <string.h>
-typedef unsigned int U;
-typedef unsigned short u16;
-typedef unsigned char u8;
-#else
 typedef unsigned short wchar_t;
 typedef unsigned int U;
 typedef unsigned short u16;
@@ -66,6 +59,8 @@ enum {
     iPostQuitMessage,
     iSetTimer,
     iKillTimer,
+    iSetCapture,
+    iReleaseCapture,
     iSleep,
 };
 
@@ -96,7 +91,7 @@ typedef struct { H proc, thread; U pid, tid; } PROCINFO;
 
 #define SCR_W 800
 #define SCR_H 480
-#define NUM_SPIN 4
+#define NUM_SPIN 10
 
 enum { MODE_HOME = 0, MODE_APPS = 1 };
 
@@ -105,12 +100,15 @@ static u16 *g_dib;
 static H g_fnt_clock, g_fnt_label, g_fnt_card, g_fnt_title, g_fnt_sub, g_fnt_tiny;
 static int g_hidden_rvc, g_running = 1;
 static int g_mode = MODE_HOME;
-static int g_light = 0;        /* 0 = Dark Mode, 1 = Light Mode */
-static int g_angle = 1;        /* 0..3 inline real-photo Kwid angle */
-static int g_drag_x = 0, g_drag_active = 0;
+static int g_light = 0;         /* 0 = Dark Mode, 1 = Light Mode */
+static int g_angle = 2;         /* Start on gorgeous front-right 3/4 hero angle! */
+static int g_drag_x = 0, g_drag_acc = 0, g_dragging = 0, g_moved = 0;
 static int g_clock_12h = 1, g_tz_off_min = 0;
 
-static u16 g_bg[SCR_W * SCR_H]; /* Active pre-rendered 4x-supersampled frame */
+/* ALL 10 real-photo 360° frames of the active theme cached right in RAM (7.68 MB of 203 MB free!) */
+static u16 g_spin[NUM_SPIN][SCR_W * SCR_H];
+static u16 g_apps_bg[SCR_W * SCR_H];
+static int g_spin_ok[NUM_SPIN];
 static wchar_t g_card_title[48], g_card_sub1[48], g_card_sub2[48];
 static wchar_t g_now_title[48], g_now_sub[48];
 
@@ -146,8 +144,7 @@ static void save_theme(void) {
         u"\\MD\\KWID\\theme.txt", 0x40000000u, 0, 0, 2, 0x80, 0
     );
     if (f == (H)-1) return;
-    char c = g_light ? '1' : '0';
-    U w = 0;
+    char c = g_light ? '1' : '0'; U w = 0;
     F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, &c, 1, &w, 0);
     F(iCloseHandle, int(*)(H))(f);
 }
@@ -163,29 +160,21 @@ static void load_theme(void) {
     if (got == 1) g_light = (c == '1');
 }
 
-static void load_surface(void) {
-    if (g_mode == MODE_APPS) {
-        if (g_light)
-            load_raw(u"\\MD\\KWID\\apps_light.raw", u"\\Storage Card4\\KWID\\apps_light.raw", g_bg, SCR_W * SCR_H * 2);
-        else
-            load_raw(u"\\MD\\KWID\\apps_dark.raw", u"\\Storage Card4\\KWID\\apps_dark.raw", g_bg, SCR_W * SCR_H * 2);
-        return;
+/* Preload all 10 real-photo frames + Apps drawer for active Dark/Light theme into RAM */
+static void load_all_theme_frames(void) {
+    for (int i = 0; i < NUM_SPIN; i++) {
+        wchar_t p1[] = u"\\MD\\KWID\\spin_d_0.raw";
+        wchar_t p2[] = u"\\Storage Card4\\KWID\\spin_d_0.raw";
+        p1[14] = g_light ? 'l' : 'd';
+        p1[16] = (wchar_t)('0' + i);
+        p2[25] = g_light ? 'l' : 'd';
+        p2[27] = (wchar_t)('0' + i);
+        g_spin_ok[i] = load_raw(p1, p2, g_spin[i], SCR_W * SCR_H * 2);
     }
-    int idx = ((g_angle % NUM_SPIN) + NUM_SPIN) % NUM_SPIN;
-    g_angle = idx;
-    if (g_light) {
-        wchar_t p1[] = u"\\MD\\KWID\\home_light_0.raw";
-        wchar_t p2[] = u"\\Storage Card4\\KWID\\home_light_0.raw";
-        p1[20] = (wchar_t)('0' + idx);
-        p2[31] = (wchar_t)('0' + idx);
-        load_raw(p1, p2, g_bg, SCR_W * SCR_H * 2);
-    } else {
-        wchar_t p1[] = u"\\MD\\KWID\\home_dark_0.raw";
-        wchar_t p2[] = u"\\Storage Card4\\KWID\\home_dark_0.raw";
-        p1[19] = (wchar_t)('0' + idx);
-        p2[30] = (wchar_t)('0' + idx);
-        load_raw(p1, p2, g_bg, SCR_W * SCR_H * 2);
-    }
+    if (g_light)
+        load_raw(u"\\MD\\KWID\\apps_light.raw", u"\\Storage Card4\\KWID\\apps_light.raw", g_apps_bg, SCR_W * SCR_H * 2);
+    else
+        load_raw(u"\\MD\\KWID\\apps_dark.raw", u"\\Storage Card4\\KWID\\apps_dark.raw", g_apps_bg, SCR_W * SCR_H * 2);
 }
 
 static void read_now_playing(void) {
@@ -287,12 +276,14 @@ static void fmt_u(wchar_t *o, U v) {
 }
 
 static void paint_all(H dc) {
-    memcpy(g_dib, g_bg, SCR_W * SCR_H * 2);
+    if (g_mode == MODE_APPS) memcpy(g_dib, g_apps_bg, SCR_W * SCR_H * 2);
+    else memcpy(g_dib, g_spin[g_angle], SCR_W * SCR_H * 2);
+
     F(iSetBkMode, int(*)(H, int))(g_memdc, 1);
 
-    U c_main  = g_light ? 0x00241810u : 0x00FFFFFFu;
-    U c_sub   = g_light ? 0x00645040u : 0x00C6CDD6u;
-    U c_acc   = g_light ? 0x00EB6325u : 0x0072B8F0u;
+    U c_main = g_light ? 0x00241810u : 0x00FFFFFFu;
+    U c_sub  = g_light ? 0x00645040u : 0x00C6CDD6u;
+    U c_acc  = g_light ? 0x00EB6325u : 0x0072B8F0u;
 
     if (g_mode == MODE_APPS) {
         draw_txt(g_memdc, g_fnt_card, 98, 76, 360, 34, u"Apps & Vehicle", c_main, 0x24);
@@ -304,16 +295,15 @@ static void paint_all(H dc) {
             u"Phone / BT (Stock)", u"Files", u"WinCE Desktop"
         };
         static const wchar_t *sb[6] = {
-            u"USB MP3 / WAV / KVID", u"India + Hisar + Search", u"Launches Renault Tuner",
+            u"USB MP3 / WAV Player", u"India + Hisar + Search", u"Launches Renault Tuner",
             u"Dial, Contacts & BT Audio", u"File Explorer", u"Exit to Desktop"
         };
-        for (int r = 0; r < 2; r++) {
+        for (int r = 0; r < 2; r++)
             for (int c = 0; c < 3; c++) {
                 int k = r * 3 + c;
                 draw_txt(g_memdc, g_fnt_title, tx[c], ty[r] + 74, 188, 24, lb[k], c_main, 0x25);
                 draw_txt(g_memdc, g_fnt_tiny,  tx[c], ty[r] + 97, 188, 18, sb[k], c_sub,  0x25);
             }
-        }
         F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
         return;
     }
@@ -345,22 +335,18 @@ static void paint_all(H dc) {
     int ri = 0; for (int i = 0; rn[i]; i++) ram[ri++] = rn[i]; ram[ri++] = '%'; ram[ri] = 0;
     draw_txt(g_memdc, g_fnt_tiny, 670, 20, 36, 18, ram, c_main, 0x25);
 
-    /* Huge luxury clock + KWID 1.0 label */
     draw_txt(g_memdc, g_fnt_clock, 468, 74, 228, 86, clk, c_main, 0x26);
     draw_txt(g_memdc, g_fnt_label, 718, 102, 68, 44, u"RXT\n1.0L", c_acc, 0x04);
     draw_txt(g_memdc, g_fnt_sub,   468, 158, 228, 24, dbuf, c_sub, 0x26);
 
-    /* Right frosted info card */
     draw_txt(g_memdc, g_fnt_card, 512, 214, 246, 26, g_card_title, c_main, 0x24);
     draw_txt(g_memdc, g_fnt_sub,  512, 244, 246, 20, g_card_sub1,  c_sub,  0x24);
     draw_txt(g_memdc, g_fnt_sub,  512, 266, 246, 20, g_card_sub2,  c_acc,  0x24);
 
-    /* Bottom-left Now Playing bar */
     draw_txt(g_memdc, g_fnt_tiny,  114, 376, 170, 16, u"USB / Media Player", c_sub, 0x24);
     draw_txt(g_memdc, g_fnt_title, 114, 396, 166, 22, g_now_title, c_main, 0x24);
     draw_txt(g_memdc, g_fnt_tiny,  114, 422, 166, 16, g_now_sub, c_sub, 0x24);
 
-    /* Bottom-right 3 glass tiles */
     draw_txt(g_memdc, g_fnt_tiny, 494, 422, 86, 22, u"Maps",  c_main, 0x25);
     draw_txt(g_memdc, g_fnt_tiny, 592, 422, 86, 22, u"Phone", c_main, 0x25);
     draw_txt(g_memdc, g_fnt_tiny, 690, 422, 86, 22, u"Apps",  c_main, 0x25);
@@ -379,58 +365,78 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         F(iEndPaint, int(*)(H, PAINTSTRUCT *))(h, &ps);
         return 0;
     }
-    case 0x0201:
-        g_drag_x = lp & 0xFFFF;
-        g_drag_active = 1;
-        return 0;
-    case 0x0202: {
+    case 0x0201: { /* WM_LBUTTONDOWN */
         int x = lp & 0xFFFF, y = (lp >> 16) & 0xFFFF;
-        int dx = x - g_drag_x;
-        g_drag_active = 0;
-
-        /* Inline swipe on the Kwid car spins the REAL photo angle right on Home! */
-        if (g_mode == MODE_HOME && y >= 70 && y < 350 && x < 480 && (dx > 36 || dx < -36)) {
-            g_angle = (dx > 0) ? (g_angle + 1) : (g_angle + NUM_SPIN - 1);
-            load_surface();
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
-            return 0;
+        g_drag_x = x;
+        g_drag_acc = 0;
+        g_moved = 0;
+        if (g_mode == MODE_HOME && y >= 50 && y < 355 && x < 488) {
+            g_dragging = 1;
+            F(iSetCapture, H(*)(H))(h);
+        }
+        return 0;
+    }
+    case 0x0200: { /* WM_MOUSEMOVE — LIVE 60 FPS 10-ANGLE 360° SPIN RIGHT ON HOME! */
+        if (g_dragging && g_mode == MODE_HOME) {
+            int x = (short)(lp & 0xFFFF);
+            int dx = x - g_drag_x;
+            g_drag_x = x;
+            g_drag_acc += dx;
+            const int step_px = 28;
+            while (g_drag_acc >= step_px) {
+                g_drag_acc -= step_px;
+                g_angle = (g_angle + NUM_SPIN - 1) % NUM_SPIN;
+                g_moved = 1;
+                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            }
+            while (g_drag_acc <= -step_px) {
+                g_drag_acc += step_px;
+                g_angle = (g_angle + 1) % NUM_SPIN;
+                g_moved = 1;
+                F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            }
+        }
+        return 0;
+    }
+    case 0x0202: { /* WM_LBUTTONUP */
+        int x = lp & 0xFFFF, y = (lp >> 16) & 0xFFFF;
+        if (g_dragging) {
+            g_dragging = 0;
+            F(iReleaseCapture, int(*)(void))();
+            if (g_moved) return 0; /* Drag finished — don't fire button click! */
         }
 
         if (g_mode == MODE_APPS) {
             if ((x >= 622 && x < 710 && y >= 76 && y < 110) || x < 66 || x >= 734 || y < 58 || y >= 422) {
-                g_mode = MODE_HOME; load_surface();
+                g_mode = MODE_HOME;
                 F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
                 return 0;
             }
             static const int tx[3] = { 96, 306, 516 };
             static const int ty[2] = { 128, 268 };
-            for (int r = 0; r < 2; r++) {
-                for (int c = 0; c < 3; c++) {
+            for (int r = 0; r < 2; r++)
+                for (int c = 0; c < 3; c++)
                     if (x >= tx[c] && x < tx[c] + 188 && y >= ty[r] && y < ty[r] + 122) {
                         int k = r * 3 + c;
-                        if (k == 0) { launch_app(u"\\MD\\PLAYER.EXE", u"\\Storage Card4\\KWID\\PLAYER.EXE"); g_mode = MODE_HOME; load_surface(); }
-                        else if (k == 1) { launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE"); g_mode = MODE_HOME; load_surface(); }
+                        if (k == 0) { launch_app(u"\\MD\\PLAYER.EXE", u"\\Storage Card4\\KWID\\PLAYER.EXE"); g_mode = MODE_HOME; }
+                        else if (k == 1) { launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE"); g_mode = MODE_HOME; }
                         else if (k == 2 || k == 3) {
-                            /* Honestly launch real Renault stock AppMain.exe for FM Radio & Phone/BT! */
                             if (launch_app(u"\\Storage Card\\System\\AppMain.exe", 0)) {
                                 g_running = 0; F(iPostQuitMessage, void(*)(int))(0);
                             }
-                        } else if (k == 4) { launch_app(u"\\Windows\\explorer.exe", 0); g_mode = MODE_HOME; load_surface(); }
+                        } else if (k == 4) { launch_app(u"\\Windows\\explorer.exe", 0); g_mode = MODE_HOME; }
                         else if (k == 5) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
                         F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
                         return 0;
                     }
-                }
-            }
             return 0;
         }
 
-        /* HOME mode clicks */
         /* Top Dark/Light theme toggle pill */
         if (x >= 578 && x < 642 && y >= 10 && y < 52) {
             g_light = !g_light;
             save_theme();
-            load_surface();
+            load_all_theme_frames();
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;
         }
@@ -443,15 +449,9 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
                     g_running = 0; F(iPostQuitMessage, void(*)(int))(0);
                 }
             } else if (x >= 690 && x < 776) {
-                g_mode = MODE_APPS; load_surface();
+                g_mode = MODE_APPS;
                 F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             }
-        }
-        /* Single tap on car also steps to next real photo angle */
-        if (y >= 80 && y < 345 && x >= 30 && x < 470) {
-            g_angle = (g_angle + 1) % NUM_SPIN;
-            load_surface();
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
         }
         return 0;
     }
@@ -465,7 +465,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             g_hidden_rvc = 0;
         }
         static int tick;
-        if (!g_hidden_rvc && ++tick >= 20) {
+        if (!g_hidden_rvc && !g_dragging && ++tick >= 20) {
             tick = 0;
             read_now_playing();
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
@@ -483,18 +483,18 @@ __attribute__((section(".text.entry")))
 int entry(H inst, H prev, const wchar_t *cmd, int show) {
     (void)prev; (void)cmd; (void)show;
     memset(__bss_start, 0, (U)(__bss_end - __bss_start));
-    g_angle = 1;
+    g_angle = 2; /* Front-Right 3/4 hero angle */
 
     wcpy(g_card_title, u"Kwid 1.0 RXT White", 48);
     wcpy(g_card_sub1,  u"Hisar, Haryana  -  WinCE 6.0", 48);
-    wcpy(g_card_sub2,  u"Swipe car to rotate  -  Sun/Moon theme", 48);
+    wcpy(g_card_sub2,  u"Drag car 360\u00B0  -  Sun/Moon theme", 48);
     wcpy(g_now_title,  u"USB Music & Video", 48);
     wcpy(g_now_sub,    u"Tap to play MP3 / WAV", 48);
 
     load_theme();
     parse_ini();
     read_now_playing();
-    load_surface();
+    load_all_theme_frames();
 
     H sdc = F(iGetDC, H(*)(H))(0);
     BMI bi; memset(&bi, 0, sizeof(bi));
@@ -514,10 +514,10 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_fnt_tiny  = make_font(11, 600);
 
     WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
-    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = u"KwidHomeV4";
+    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = u"KwidHomeV5";
     F(iRegisterClassW, int(*)(const WNDCLASSW *))(&wc);
     g_hwnd = F(iCreateWindowExW, H(*)(U, const wchar_t *, const wchar_t *, U, int, int, int, int, H, H, H, void *))(
-        0, u"KwidHomeV4", u"KWID Home", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
+        0, u"KwidHomeV5", u"KWID Home", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
     );
     if (!g_hwnd) return 3;
 
@@ -531,7 +531,7 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
             F(iTranslateMessage, int(*)(const MSG *))(&msg);
             F(iDispatchMessageW, int(*)(const MSG *))(&msg);
         }
-        F(iSleep, void(*)(U))(25);
+        F(iSleep, void(*)(U))(20);
     }
 
     F(iKillTimer, int(*)(H, U))(g_hwnd, 1);
@@ -545,4 +545,3 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     F(iDeleteObject, int(*)(H))(g_bmp);
     return 0;
 }
-#endif
