@@ -37,7 +37,7 @@ enum {
     iSetTimer, iKillTimer, iSleep, iGetTickCount,
     iCreateProcessW, iGetExitCodeProcess,
     iRegOpenKeyExW, iRegEnumValueW, iRegCloseKey,
-    iMessageBoxW,
+    iMessageBoxW, iGetForegroundWindow,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -230,7 +230,9 @@ static int enum_watch_cb(H hwnd, int lp) {
         wcontains_i(cls, u"blue")) {
         RECT r; memset(&r, 0, sizeof(r));
         F(iGetWindowRect, int(*)(H, RECT *))(hwnd, &r);
-        if ((r.right - r.left) >= 200 && (r.bottom - r.top) >= 120) g_call_found = 1;
+        if ((r.right - r.left) >= 200 && (r.bottom - r.top) >= 120) {
+            g_call_found = 1;
+        }
     }
 
     char c8[48]; int p = 0;
@@ -260,15 +262,30 @@ static int enum_watch_cb(H hwnd, int lp) {
     return 1;
 }
 
-static int kwid_app_visible(void) {
-    static const wchar_t *const kw[5] = {
-        u"KwidHomeV5", u"KwidPlayerV3", u"KwidMapV6", u"KwidVideoV1", u"KwidVidBarV1"
-    };
-    for (int i = 0; i < 5; i++) {
-        H w = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(kw[i], 0);
-        if (w && F(iIsWindowVisible, int(*)(H))(w)) return 1;
-    }
+static int kwid_app_in_front(void) {
+    /* CRITICAL FIX v2.1: check GetForegroundWindow(), NOT just IsWindowVisible()!
+       When USB is inserted or Reverse Camera exits, Stock AppMain jumps to foreground
+       WITHOUT hiding KwidHome/Player/Map underneath — old code hid the pill forever! */
+    H fg = F(iGetForegroundWindow, H(*)(void))();
+    if (!fg) return 0;
+    if (fg == g_pill_hwnd || fg == g_ctrl_hwnd) return 0;
+    wchar_t cls[64]; cls[0] = 0;
+    F(iGetClassNameW, int(*)(H, wchar_t *, int))(fg, cls, 63);
+    if (weq_i(cls, u"KwidHomeV5") || weq_i(cls, u"KwidPlayerV3") ||
+        weq_i(cls, u"KwidMapV6")  || weq_i(cls, u"KwidVideoV1")  ||
+        weq_i(cls, u"KwidVidBarV1"))
+        return 1;
+    /* Also keep pill hidden while SnurkPlayer is actively playing (KwidVidBarV1 visible) */
+    H vb = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"KwidVidBarV1", 0);
+    if (vb && F(iIsWindowVisible, int(*)(H))(vb)) return 1;
     return 0;
+}
+
+static void reassert_pill_topmost(void) {
+    if (!g_pill_hwnd || !g_pill_shown || g_disabled) return;
+    /* SWP_NOSIZE (0x01) | SWP_NOMOVE (0x02) | SWP_NOACTIVATE (0x10) = 0x13:
+       raises pill above AppMain/USB popups with ZERO focus steal and ZERO flicker! */
+    F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_pill_hwnd, (H)-1, 0, 0, 0, 0, 0x0013u);
 }
 
 static void show_pill(int show) {
@@ -277,6 +294,11 @@ static void show_pill(int show) {
     if (oldp && F(iIsWindowVisible, int(*)(H))(oldp)) F(iShowWindow, int(*)(H, int))(oldp, 0);
 
     if (show && !g_disabled) {
+        /* Self-heal if WinCE/AppMain externally hid our pill window */
+        if (g_pill_shown && !F(iIsWindowVisible, int(*)(H))(g_pill_hwnd)) {
+            g_pill_shown = 0;
+            log_raw("PILL_SELF_HEAL_REVEAL=1");
+        }
         if (!g_pill_shown) {
             F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(
                 g_pill_hwnd, (H)-1, PILL_X, PILL_Y, PILL_W, PILL_H, 0x0010u | 0x0040u
@@ -430,11 +452,19 @@ static int ctrl_wnd_proc(H h, U msg, U wp, int lp) {
 
         watchdog_step(now);
 
+        static H g_last_fg = 0;
+        static int g_zorder_div = 0;
+
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(CLS_RVC, 0);
         int rvc_on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
+        int rvc_ended = (g_was_rvc && !rvc_on);
         if (rvc_on != g_was_rvc) { log_kv("RVC_VISIBLE", (U)rvc_on); g_was_rvc = rvc_on; }
 
-        int kw_on = kwid_app_visible();
+        H fg = F(iGetForegroundWindow, H(*)(void))();
+        int fg_changed = (fg != g_last_fg);
+        g_last_fg = fg;
+
+        int kw_on = kwid_app_in_front();
         if (kw_on) g_hide_until_tick = now + 350u;
 
         if (!kw_on && ++g_tick_div >= 5) {
@@ -445,8 +475,17 @@ static int ctrl_wnd_proc(H h, U msg, U wp, int lp) {
         }
 
         int in_hyst = (g_hide_until_tick != 0) && ((int)(g_hide_until_tick - now) > 0);
-        if (rvc_on || g_was_call || kw_on || g_waiting_home || g_disabled || in_hyst) show_pill(0);
-        else show_pill(1);
+        if (rvc_on || g_was_call || kw_on || g_waiting_home || g_disabled || in_hyst) {
+            show_pill(0);
+            g_zorder_div = 0;
+        } else {
+            show_pill(1);
+            /* Re-raise pill above AppMain / USB popups / post-RVC screen with ZERO flicker/activation! */
+            if (rvc_ended || fg_changed || ++g_zorder_div >= 10) {
+                g_zorder_div = 0;
+                reassert_pill_topmost();
+            }
+        }
         return 0;
     }
     case 0x8002: /* Custom trigger: second NNGNAVI launch opens KWIDHOME immediately */
@@ -492,7 +531,7 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
         return 1;
     }
 
-    log_raw("=== KWIDBOOT v2.0 START (SAFE NNGNAVI WRAPPER, OPTION A-OVERLAY) ===");
+    log_raw("=== KWIDBOOT v2.1 START (SAFE NNGNAVI WRAPPER, Z-ORDER SELF-HEAL) ===");
     log_kv("HAS_CARD4_KWIDHOME", (U)file_exists(CARD4_HOME));
     log_kv("HAS_USB_KWIDHOME", (U)file_exists(USB_HOME));
     log_kv("HAS_STOCK_NNGNAVI", (U)file_exists(STOCK_NNG_EXE));

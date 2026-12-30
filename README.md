@@ -142,13 +142,13 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `STOCK.EXE` (v1.1) | 9,728 B | `1676c4ecc800d5603c2a6399c71b308d03b5da3d3d840115795ebca3659b214d` |
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
-| `KWIDBOOT.EXE` (v2.0 NNGNAVI wrapper) | 13,312 B | `fb9330552805efb9a4f6b2e1d0ba11ba7577e94f7634c831279ac8d02755c88d` |
+| `KWIDBOOT.EXE` (v2.1 NNGNAVI wrapper) | 13,824 B | `3b507ce85b4346139136a4bba5f8bf513f2331db59026e63c8c09e4f2c1a7833` |
 | `PROBE.EXE` (v2.0 Phase 0) | 17,920 B | `39e8b34a7d36ac9e6029aea63b974d47462556c7b52f9c9c037bbb2752619d30` |
 | `BACKUP.EXE` (v1.0 Phase 0) | 16,384 B | `8de913c32b6d60e34a2c7e56418f77ed0233484057c9aa46afd7a48c4edf9b33` |
 | `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
 | `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
 | `KWID/MAP/routes.krg` (`KRG2`, in zip) | 10,221,778 B | `8fdb851dd90d515c38d80faff9788979ad20987c85e22c53aa6687c3590d7644` |
-| `kwid-usb-pack.zip` (complete v11.3) | 32,862,964 B | `cd10d27755fe7e17de3d13148bc959b1e3ddc1beb6a0b0914486894c341fa0b4` |
+| `kwid-usb-pack.zip` (complete v11.3) | 32,863,156 B | `05c36a8f065654551574b8d17a8bc14fcf7015abf9f92ca047a3c72f7e672628` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
