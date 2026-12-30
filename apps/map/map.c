@@ -112,8 +112,8 @@ static void  k_free(void *p) { free(p); }
 
 #define MAX_TRAIL 128
 #define MAX_LABELS 96
-#define MAX_PATH_N 4096
-#define MAX_HEAP 32768
+#define MAX_PATH_N 8192
+#define MAX_HEAP 65536
 #define MAX_POLY_V 130
 
 /* ---------- Portable Helpers (no libc / no 64-bit divdi3) ---------- */
@@ -438,8 +438,10 @@ static int isin_deg(int deg) {
 }
 static int icos_deg(int deg) { return isin_deg(deg + 90); }
 
-/* Integer atan2 returning bearing 0..359 degrees (0 = North/+dy, 90 = East/+dx) */
+/* Integer atan2 returning true geographic bearing 0..359 deg (0=N, 90=E) */
 static int ibearing_deg(int dlat, int dlon) {
+    /* Scale longitude delta by cos(28.5 deg) ~= 225/256 for north India aspect ratio */
+    dlon = (dlon * 225) >> 8;
     if (dlat == 0 && dlon == 0) return 0;
     int ax = iabs(dlon), ay = iabs(dlat);
     int deg;
@@ -494,6 +496,7 @@ typedef struct { i32 lat_e5, lon_e5; U first_edge; u16 edge_cnt, pad; } KNode;
 typedef struct { U to_node; u16 dist_x10; u8 speed_kmh, pad; U name_off; } KEdge;
 #pragma pack(pop)
 static u8 *g_krg_buf = 0;
+static int g_krg_ver = 1;
 static U g_krg_nn = 0, g_krg_ne = 0;
 static const KNode *g_krg_nodes = 0;
 static const KEdge *g_krg_edges = 0;
@@ -663,7 +666,7 @@ static u8 *load_whole_file_w(const wchar_t *p1, const wchar_t *p2, U *out_sz) {
     H h = open_map_file(p1, p2);
     if (h == (H)-1) return 0;
     U sz = F(iGetFileSize, U(*)(H, U *))(h, 0);
-    if (!sz || sz == 0xFFFFFFFFu || sz > 40u * 1024u * 1024u) { F(iCloseHandle, int(*)(H))(h); return 0; }
+    if (!sz || sz == 0xFFFFFFFFu || sz > 64u * 1024u * 1024u) { F(iCloseHandle, int(*)(H))(h); return 0; }
     u8 *b = (u8 *)k_alloc(sz);
     if (!b) { F(iCloseHandle, int(*)(H))(h); return 0; }
     U got = 0;
@@ -748,7 +751,10 @@ static void load_routing_init(void) {
     g_krg_buf = load_whole_file_w(u"\\MD\\KWID\\MAP\\routes.krg", u"\\Storage Card4\\KWID\\MAP\\routes.krg", &sz);
 #endif
     if (!g_krg_buf || sz < 24) return;
-    if (g_krg_buf[0] != 'K' || g_krg_buf[1] != 'R' || g_krg_buf[2] != 'G' || g_krg_buf[3] != '1') return;
+    if (g_krg_buf[0] != 'K' || g_krg_buf[1] != 'R' || g_krg_buf[2] != 'G') return;
+    if (g_krg_buf[3] == '2') g_krg_ver = 2;
+    else if (g_krg_buf[3] == '1') g_krg_ver = 1;
+    else return;
     g_krg_nn = rd_u32(g_krg_buf + 8);
     g_krg_ne = rd_u32(g_krg_buf + 12);
     U eoff = rd_u32(g_krg_buf + 16), soff = rd_u32(g_krg_buf + 20);
@@ -974,49 +980,91 @@ static U heap_pop(U *out_f) {
     return top;
 }
 
+static void snap_to_segment(i32 px, i32 py, i32 ax, i32 ay, i32 bx, i32 by, i32 *ox, i32 *oy, U *out_d) {
+    /* Coordinates passed as (lon, lat); scale dx by cos(28.5 deg) ~= 225/256 */
+    i32 dx = ((bx - ax) * 225) >> 8, dy = by - ay;
+    i32 vx = ((px - ax) * 225) >> 8, vy = py - ay;
+    /* Downshift if segment > ~3 km to prevent 32-bit overflow */
+    while (iabs(dx) > 4000 || iabs(dy) > 4000 || iabs(vx) > 4000 || iabs(vy) > 4000) {
+        dx >>= 1; dy >>= 1; vx >>= 1; vy >>= 1;
+    }
+    int l2 = dx * dx + dy * dy;
+    int t256 = (l2 > 0) ? ((vx * dx + vy * dy) * 256) / l2 : 0;
+    if (t256 < 0) t256 = 0;
+    if (t256 > 256) t256 = 256;
+    *ox = ax + ((bx - ax) * t256) / 256;
+    *oy = ay + ((by - ay) * t256) / 256;
+    *out_d = approx_dist_m(py, px, *oy, *ox);
+}
+
 static void compute_turn_guidance(i32 car_lat, i32 car_lon) {
     g_next_road[0] = 0; g_next_turn_deg = 0; g_next_turn_m = 0;
     if (!g_route_ok || g_route_ncnt < 2) return;
 
-    /* Find closest vertex on route to car */
-    int best_i = 0; U best_d = 0xFFFFFFFFu;
-    for (int i = 0; i < g_route_ncnt; i++) {
-        const KNode *nd = &g_krg_nodes[g_route_nodes[i]];
-        U d = approx_dist_m(car_lat, car_lon, nd->lat_e5, nd->lon_e5);
-        if (d < best_d) { best_d = d; best_i = i; }
-    }
-    /* Compute road-snapped position along segment [best_i-1..best_i] or [best_i..best_i+1] */
-    g_snapped_lat = g_krg_nodes[g_route_nodes[best_i]].lat_e5;
-    g_snapped_lon = g_krg_nodes[g_route_nodes[best_i]].lon_e5;
-    g_is_snapped = (best_d <= 60u);
-
-    /* Walk forward to find next significant turn (>= 32 deg) or named road change */
-    U acc_m = 0;
-    int prev_b = -1;
-    for (int i = best_i; i + 1 < g_route_ncnt; i++) {
+    /* Find closest SEGMENT A->B on active route for smooth accurate road snapping */
+    int best_seg = 0; U best_d = 0xFFFFFFFFu;
+    i32 best_slat = g_krg_nodes[g_route_nodes[0]].lat_e5;
+    i32 best_slon = g_krg_nodes[g_route_nodes[0]].lon_e5;
+    for (int i = 0; i + 1 < g_route_ncnt; i++) {
         const KNode *a = &g_krg_nodes[g_route_nodes[i]];
         const KNode *b = &g_krg_nodes[g_route_nodes[i + 1]];
-        acc_m += approx_dist_m(a->lat_e5, a->lon_e5, b->lat_e5, b->lon_e5);
+        i32 slon, slat; U d;
+        snap_to_segment(car_lon, car_lat, a->lon_e5, a->lat_e5, b->lon_e5, b->lat_e5, &slon, &slat, &d);
+        if (d < best_d) { best_d = d; best_seg = i; best_slat = slat; best_slon = slon; }
+    }
+    g_snapped_lat = best_slat;
+    g_snapped_lon = best_slon;
+    g_is_snapped = (best_d <= 60u);
+
+    /* Walk forward from best_seg to find next significant turn (>= 30 deg) */
+    U acc_m = approx_dist_m(best_slat, best_slon,
+                            g_krg_nodes[g_route_nodes[best_seg + 1]].lat_e5,
+                            g_krg_nodes[g_route_nodes[best_seg + 1]].lon_e5);
+    int prev_b = ibearing_deg(
+        g_krg_nodes[g_route_nodes[best_seg + 1]].lat_e5 - g_krg_nodes[g_route_nodes[best_seg]].lat_e5,
+        g_krg_nodes[g_route_nodes[best_seg + 1]].lon_e5 - g_krg_nodes[g_route_nodes[best_seg]].lon_e5
+    );
+    for (int i = best_seg + 1; i + 1 < g_route_ncnt; i++) {
+        const KNode *a = &g_krg_nodes[g_route_nodes[i]];
+        const KNode *b = &g_krg_nodes[g_route_nodes[i + 1]];
+        U seg_m = approx_dist_m(a->lat_e5, a->lon_e5, b->lat_e5, b->lon_e5);
+        /* Skip tiny (< 25 m) intersection/median stubs to prevent quantized fake U-turn angles! */
+        if (seg_m < 25u) { acc_m += seg_m; continue; }
         int br = ibearing_deg(b->lat_e5 - a->lat_e5, b->lon_e5 - a->lon_e5);
+        int diff = br - prev_b;
+        while (diff > 180) diff -= 360;
+        while (diff < -180) diff += 360;
         U ei = g_route_edges[i + 1];
         U noff = (ei < g_krg_ne) ? g_krg_edges[ei].name_off : 0xFFFFFFFFu;
         const char *rn = (noff != 0xFFFFFFFFu) ? (g_krg_str + noff) : "";
-        if (!g_next_road[0] && rn[0]) scpy(g_next_road, rn, 32);
-        if (prev_b >= 0) {
-            int diff = br - prev_b;
-            while (diff > 180) diff -= 360;
-            while (diff < -180) diff += 360;
-            if (iabs(diff) >= 32) {
-                g_next_turn_deg = diff;
-                g_next_turn_m = (int)acc_m;
-                if (rn[0]) scpy(g_next_road, rn, 32);
-                return;
+        if (iabs(diff) >= 32 && acc_m >= 40u) {
+            g_next_turn_deg = diff;
+            g_next_turn_m = (int)acc_m;
+            if (rn[0]) {
+                scpy(g_next_road, rn, 32);
+            } else if (diff > 150 || diff < -150) {
+                scpy(g_next_road, "Make U-turn", 32);
+            } else if (diff > 55) {
+                scpy(g_next_road, "Turn right ahead", 32);
+            } else if (diff > 0) {
+                scpy(g_next_road, "Slight right ahead", 32);
+            } else if (diff < -55) {
+                scpy(g_next_road, "Turn left ahead", 32);
+            } else {
+                scpy(g_next_road, "Slight left ahead", 32);
             }
+            return;
         }
+        acc_m += seg_m;
         prev_b = br;
     }
     g_next_turn_deg = 0;
     g_next_turn_m = (int)acc_m;
+    scpy(g_next_road, acc_m < 150u ? g_dest_name : "Continue straight", 32);
+}
+
+static inline U edge_dist_m(const KEdge *e) {
+    return (g_krg_ver >= 2) ? (U)e->dist_x10 : ((U)e->dist_x10 * 100u);
 }
 
 static void compute_route(void) {
@@ -1038,19 +1086,19 @@ static void compute_route(void) {
     g_ast_g[s] = 0;
     g_ast_from_n[s] = -1;
     g_ast_from_e[s] = -1;
-    /* Cost unit: integer seconds = (dist_x10 * 360) / speed_kmh (heuristic uses 85 km/h max!) */
-    U h0 = (approx_dist_x10(g_krg_nodes[s].lat_e5, g_krg_nodes[s].lon_e5, tlat, tlon) * 360u) / 85u;
+    /* Cost unit: 0.1-second ticks = (dist_m * 36) / speed_kmh (heuristic uses 90 km/h admissible max!) */
+    U h0 = (approx_dist_m(g_krg_nodes[s].lat_e5, g_krg_nodes[s].lon_e5, tlat, tlon) * 36u) / 90u;
     heap_push((U)s, h0);
 
     int found = 0;
     int expand = 0;
-    while (g_heap_sz > 0 && expand < 120000) {
+    while (g_heap_sz > 0 && expand < 250000) {
         U uf;
         U u = heap_pop(&uf);
         if ((int)u == t) { found = 1; break; }
         U gu = g_ast_g[u];
-        U hu = (approx_dist_x10(g_krg_nodes[u].lat_e5, g_krg_nodes[u].lon_e5, tlat, tlon) * 360u) / 85u;
-        if (uf > gu + hu + 2u) continue; /* stale heap entry */
+        U hu = (approx_dist_m(g_krg_nodes[u].lat_e5, g_krg_nodes[u].lon_e5, tlat, tlon) * 36u) / 90u;
+        if (uf > gu + hu + 5u) continue;
         expand++;
 
         const KNode *nd = &g_krg_nodes[u];
@@ -1061,8 +1109,8 @@ static void compute_route(void) {
             const KEdge *e = &g_krg_edges[ei];
             U v = e->to_node;
             if (v >= g_krg_nn) continue;
-            U spd = e->speed_kmh ? e->speed_kmh : 30u;
-            U cost = ((U)e->dist_x10 * 360u) / spd;
+            U spd = e->speed_kmh ? e->speed_kmh : 25u;
+            U cost = (edge_dist_m(e) * 36u) / spd;
             if (cost == 0) cost = 1;
             U ng = gu + cost;
             if (g_ast_gen[v] != (u16)gen || ng < g_ast_g[v]) {
@@ -1070,13 +1118,12 @@ static void compute_route(void) {
                 g_ast_g[v] = ng;
                 g_ast_from_n[v] = (i32)u;
                 g_ast_from_e[v] = (i32)ei;
-                U hv = (approx_dist_x10(g_krg_nodes[v].lat_e5, g_krg_nodes[v].lon_e5, tlat, tlon) * 360u) / 85u;
+                U hv = (approx_dist_m(g_krg_nodes[v].lat_e5, g_krg_nodes[v].lon_e5, tlat, tlon) * 36u) / 90u;
                 heap_push(v, ng + hv);
             }
         }
     }
     if (!found) {
-        /* Fallback straight-line distance/ETA indicator (no fake curve!) */
         U dm = approx_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon);
         g_route_dist_x10 = (int)dm;
         g_route_dur_min = (int)((dm * 60u) / 450u);
@@ -1084,7 +1131,6 @@ static void compute_route(void) {
         return;
     }
 
-    /* Reconstruct reverse path */
     int cnt = 0;
     i32 cur = t;
     while (cur >= 0 && cnt < MAX_PATH_N) {
@@ -1098,20 +1144,19 @@ static void compute_route(void) {
         U te = g_route_edges[i]; g_route_edges[i] = g_route_edges[cnt - 1 - i]; g_route_edges[cnt - 1 - i] = te;
     }
     g_route_ncnt = cnt;
-    int total_d10 = 0;
+    U total_m = 0;
     for (int i = 1; i < cnt; i++) {
         U ei = g_route_edges[i];
         if (ei < g_krg_ne) {
-            total_d10 += g_krg_edges[ei].dist_x10;
+            total_m += edge_dist_m(&g_krg_edges[ei]);
             if (!g_route_via[0] && g_krg_edges[ei].name_off != 0xFFFFFFFFu)
                 scpy(g_route_via, g_krg_str + g_krg_edges[ei].name_off, 40);
         }
     }
-    /* Add snap legs (car->s and t->dest) */
-    total_d10 += (int)approx_dist_x10(g_gps_lat, g_gps_lon, g_krg_nodes[s].lat_e5, g_krg_nodes[s].lon_e5);
-    total_d10 += (int)approx_dist_x10(g_krg_nodes[t].lat_e5, g_krg_nodes[t].lon_e5, g_dest_lat, g_dest_lon);
-    g_route_dist_x10 = total_d10;
-    g_route_dur_min = (int)((g_ast_g[t] + 30u) / 60u);
+    total_m += approx_dist_m(g_gps_lat, g_gps_lon, g_krg_nodes[s].lat_e5, g_krg_nodes[s].lon_e5);
+    total_m += approx_dist_m(g_krg_nodes[t].lat_e5, g_krg_nodes[t].lon_e5, g_dest_lat, g_dest_lon);
+    g_route_dist_x10 = (int)((total_m + 50u) / 100u);
+    g_route_dur_min = (int)((g_ast_g[t] + 300u) / 600u);
     if (g_route_dur_min < 1) g_route_dur_min = 1;
     g_route_ok = 1;
     compute_turn_guidance(g_gps_lat, g_gps_lon);
@@ -1674,7 +1719,13 @@ static void draw_host_chrome_text(void) {
         char tb[64];
         scpy(tb, g_next_road[0] ? g_next_road : g_dest_name, 36);
         bm_text(34, 24, tb, 2, rgb565(255, 255, 255), 0, 0);
-        char dm[32]; fmt_i_a(dm, g_next_turn_m); cat_a(dm, " m ahead", 32);
+        char dm[32];
+        if (g_next_turn_m >= 1000) {
+            char n[12]; fmt_i_a(n, g_next_turn_m / 1000); scpy(dm, n, 32); cat_a(dm, ".", 32);
+            fmt_i_a(n, (g_next_turn_m % 1000) / 100); cat_a(dm, n, 32); cat_a(dm, " km ahead", 32);
+        } else {
+            fmt_i_a(dm, g_next_turn_m); cat_a(dm, " m ahead", 32);
+        }
         bm_text(34, 48, dm, 1, rgb565(200, 255, 220), 0, 0);
     } else {
         bm_text(38, 32, "Search Hisar, Delhi, Fuel, Hospital...", 2, rgb565(95, 99, 104), 0, 0);
@@ -1919,8 +1970,14 @@ static void paint_all(H hdc) {
             draw_txt(g_memdc, g_fnt_big, 28, 12, 54, 54, arrow, 0x00FFFFFFu, 0x25);
             wchar_t roadw[40]; a2w(roadw, g_next_road[0] ? g_next_road : g_dest_name, 40);
             draw_txt(g_memdc, g_fnt_mid, 86, 14, 580, 30, roadw, 0x00FFFFFFu, 0x24);
-            char mb[32]; fmt_i_a(mb, g_next_turn_m); cat_a(mb, " m  |  ", 32);
-            cat_a(mb, g_route_via[0] ? g_route_via : "Active route", 32);
+            char mb[48];
+            if (g_next_turn_m >= 1000) {
+                char n[12]; fmt_i_a(n, g_next_turn_m / 1000); scpy(mb, n, 48); cat_a(mb, ".", 48);
+                fmt_i_a(n, (g_next_turn_m % 1000) / 100); cat_a(mb, n, 48); cat_a(mb, " km  |  ", 48);
+            } else {
+                fmt_i_a(mb, g_next_turn_m); cat_a(mb, " m  |  ", 48);
+            }
+            cat_a(mb, g_route_via[0] ? g_route_via : "Active route", 48);
             wchar_t mw[48]; a2w(mw, mb, 48);
             draw_txt(g_memdc, g_fnt_sm, 86, 42, 580, 22, mw, 0x00DCFCE7u, 0x24);
         } else {

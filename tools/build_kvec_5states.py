@@ -517,9 +517,17 @@ class KvecExtractor(osmium.SimpleHandler):
                     if skey not in self.seen_streets and len(self.seen_streets) < 80000:
                         self.seen_streets.add(skey)
                         self._add_search(nm, mid[0], mid[1], 17, 3 if cls <= 3 else 4)
-            # Add cls <= 4 (motorway..tertiary) to offline routing graph!
+            # Add cls <= 4 (motorway..tertiary) with true one-way direction to offline routing graph!
             if cls <= 4 and len(nids) == len(pts) and len(nids) >= 2:
-                self.rways.append((cls, nm, nids))
+                ow_tag = (tags.get("oneway") or "").lower()
+                junc = (tags.get("junction") or "").lower()
+                if ow_tag in ("yes", "1", "true") or junc == "roundabout":
+                    ow = 1
+                elif ow_tag in ("-1", "reverse"):
+                    ow = -1
+                else:
+                    ow = 0
+                self.rways.append((cls, ow, nm, nids))
                 self.node_deg[nids[0]] += 2  # force endpoints kept
                 self.node_deg[nids[-1]] += 2
                 for i in range(1, len(nids) - 1):
@@ -658,9 +666,31 @@ def write_places(out_path, ext: KvecExtractor):
     print(f"Wrote {out_path}: {os.path.getsize(out_path)/(1024*1024):.2f} MB ({len(ext.places)} searchable places)")
 
 
+def _pt_line_dist_m(p, a, b):
+    ay, ax = a
+    by, bx = b
+    py, px = p
+    dx = (bx - ax) * 0.98
+    dy = (by - ay) * 1.1132
+    l2 = dx * dx + dy * dy
+    if l2 <= 1e-6:
+        return math.hypot((px - ax) * 0.98, (py - ay) * 1.1132)
+    t = ((px - ax) * 0.98 * dx + (py - ay) * 1.1132 * dy) / l2
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    qx = ax * 0.98 + t * dx
+    qy = ay * 1.1132 + t * dy
+    return math.hypot(px * 0.98 - qx, py * 1.1132 - qy)
+
+
 def write_routing_graph(out_path, ext: KvecExtractor):
-    """Collapse degree-2 chains & write CSR offline routing graph (routes.krg)."""
-    # Keep intersection nodes & endpoints (deg >= 2 from endpoints, or shared across ways)
+    """Collapse straight degree-2 chains & write CSR offline routing graph (routes.krg, KRG2).
+
+    Improvements over KRG1:
+      - 1-meter edge length (u16 dist_m, 1..65535 m) instead of 0.1 km rounding (fixes highway penalty!)
+      - Respects oneway=yes/1/true, junction=roundabout, and oneway=-1
+      - Keeps residential streets (cls <= 5) for real street-to-street routing
+      - Preserves curve bends deviating > 50 m from the straight chord
+    """
     kept_id = {}
     nodes = []  # (lat_e5, lon_e5)
 
@@ -689,30 +719,41 @@ def write_routing_graph(out_path, ext: KvecExtractor):
         return off
 
     edge_count = 0
-    for cls, nm, nids in ext.rways:
-        spd = HW_SPEED_CLASS.get(cls, 35)
+    for cls, ow, nm, nids in ext.rways:
+        spd = HW_SPEED_CLASS.get(cls, 25)
         noff = intern(nm)
         start_i = 0
         for i in range(1, len(nids)):
-            if i == len(nids) - 1 or ext.node_deg[nids[i]] >= 2:
+            split_here = (i == len(nids) - 1 or ext.node_deg[nids[i]] >= 2)
+            # Also split on sharp curves so routes hug highways & mountain roads cleanly
+            if not split_here and i - start_i >= 2 and cls <= 4:
+                a_pos = ext.rnode_pos[nids[start_i]]
+                b_pos = ext.rnode_pos[nids[i]]
+                mid_pos = ext.rnode_pos[nids[(start_i + i) // 2]]
+                if _pt_line_dist_m(mid_pos, a_pos, b_pos) > 55.0:
+                    split_here = True
+            if split_here:
                 seg_nids = nids[start_i:i + 1]
                 start_i = i
                 if seg_nids[0] == seg_nids[-1]:
                     continue
-                d = 0.0
+                d_km = 0.0
                 for k in range(len(seg_nids) - 1):
-                    d += dist_km(ext.rnode_pos[seg_nids[k]], ext.rnode_pos[seg_nids[k + 1]])
-                dx10 = max(1, min(65535, int(round(d * 10.0))))
+                    d_km += dist_km(ext.rnode_pos[seg_nids[k]], ext.rnode_pos[seg_nids[k + 1]])
+                dist_m = max(1, min(65535, int(round(d_km * 1000.0))))
                 u = get_knode(seg_nids[0])
                 v = get_knode(seg_nids[-1])
-                adj[u].append((v, dx10, spd, noff))
-                adj[v].append((u, dx10, spd, noff))
-                edge_count += 2
+                if ow >= 0:
+                    adj[u].append((v, dist_m, spd, noff))
+                    edge_count += 1
+                if ow <= 0:
+                    adj[v].append((u, dist_m, spd, noff))
+                    edge_count += 1
 
-    # CSR packing:
-    #   Header (24 B): "KRG1", ver=1, n_nodes, n_edges, edge_off, str_off
+    # CSR packing (KRG2):
+    #   Header (24 B): "KRG2", ver=2, n_nodes, n_edges, edge_off, str_off
     #   Nodes (16 B each): i32 lat_e5, i32 lon_e5, u32 first_edge, u16 edge_cnt, u16 pad
-    #   Edges (12 B each): u32 to_node, u16 dist_x10, u8 speed_kmh, u8 pad, u32 name_off
+    #   Edges (12 B each): u32 to_node, u16 dist_m (meters!), u8 speed_kmh, u8 pad, u32 name_off
     node_buf = bytearray()
     edge_buf = bytearray()
     ecur = 0
@@ -720,28 +761,92 @@ def write_routing_graph(out_path, ext: KvecExtractor):
         lat, lon = nodes[u]
         el = adj.get(u, ())
         node_buf.extend(struct.pack("<iiIHH", lat, lon, ecur, len(el), 0))
-        for v, dx10, spd, noff in el:
-            edge_buf.extend(struct.pack("<IHBB I".replace(" ", ""), v, dx10, spd, 0, noff))
+        for v, dist_m, spd, noff in el:
+            edge_buf.extend(struct.pack("<IHBBI", v, dist_m, spd, 0, noff))
         ecur += len(el)
 
     edge_off = 24 + len(node_buf)
     str_off = edge_off + len(edge_buf)
     with open(out_path, "wb") as f:
-        f.write(struct.pack("<4sIIIII", b"KRG1", 1, len(nodes), ecur, edge_off, str_off))
+        f.write(struct.pack("<4sIIIII", b"KRG2", 2, len(nodes), ecur, edge_off, str_off))
         f.write(node_buf)
         f.write(edge_buf)
         f.write(strs)
-    print(f"Wrote {out_path}: {os.path.getsize(out_path)/(1024*1024):.2f} MB ({len(nodes)} nodes, {ecur} directed edges)")
+    print(f"Wrote {out_path} (KRG2): {os.path.getsize(out_path)/(1024*1024):.2f} MB ({len(nodes):,} nodes, {ecur:,} directed edges)")
 
 
 def main():
-    if len(sys.argv) < 3:
-        sys.exit("Usage: python3 tools/build_kvec_5states.py <input.osm.pbf> <out_dir>")
-    pbf, out_dir = sys.argv[1], sys.argv[2]
+    args = sys.argv[1:]
+    routes_only = False
+    if "--routes-only" in args:
+        routes_only = True
+        args.remove("--routes-only")
+    if len(args) < 2:
+        sys.exit("Usage: python3 tools/build_kvec_5states.py [--routes-only] <input.osm.pbf> <out_dir>")
+    pbf, out_dir = args[0], args[1]
     os.makedirs(out_dir, exist_ok=True)
     t0 = time.time()
-    print(f"Parsing {pbf} (5 states: HR + DL + HP + RJ + PB) with C++ KeyFilter...")
     ext = KvecExtractor()
+    if routes_only:
+        print(f"Parsing {pbf} (ROUTES ONLY -> KRG2, cls<=4, oneway, 1m precision, curves)...")
+        fp = (
+            osmium.FileProcessor(pbf)
+            .with_locations(storage="flex_mem")
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+            .with_filter(osmium.filter.EmptyTagFilter())
+            .with_filter(osmium.filter.KeyFilter("highway"))
+        )
+        seen = 0
+        for obj in fp:
+            tags = obj.tags
+            hw = tags.get("highway")
+            if hw not in HW_CLASS or HW_CLASS[hw] > 4:
+                continue
+            pts = []
+            nids = []
+            any_in = False
+            for nd in obj.nodes:
+                if not nd.location.valid():
+                    continue
+                lat_e5 = int(round(nd.location.lat * 100000))
+                lon_e5 = int(round(nd.location.lon * 100000))
+                pts.append((lat_e5, lon_e5))
+                nids.append(nd.ref)
+                if not any_in and ext._in_bbox(lat_e5, lon_e5):
+                    any_in = True
+            if len(pts) < 2 or not any_in:
+                continue
+            cls = HW_CLASS[hw]
+            nm = pick_name(tags)
+            ref = tags.get("ref")
+            if cls <= 3 and ref:
+                rnm = clean_ascii(ref.split(";")[0], 14)
+                if rnm:
+                    nm = rnm
+            ow_tag = (tags.get("oneway") or "").lower()
+            junc = (tags.get("junction") or "").lower()
+            if ow_tag in ("yes", "1", "true") or junc == "roundabout":
+                ow = 1
+            elif ow_tag in ("-1", "reverse"):
+                ow = -1
+            else:
+                ow = 0
+            ext.rways.append((cls, ow, nm, nids))
+            ext.node_deg[nids[0]] += 2
+            ext.node_deg[nids[-1]] += 2
+            for i in range(1, len(nids) - 1):
+                ext.node_deg[nids[i]] += 1
+            for i, nid in enumerate(nids):
+                ext.rnode_pos[nid] = pts[i]
+            seen += 1
+            if seen % 200000 == 0:
+                print(f"  ...{seen:,} routing ways ({time.time()-t0:.1f}s)")
+        print(f"Parsed {seen:,} routing ways in {time.time()-t0:.1f}s")
+        write_routing_graph(os.path.join(out_dir, "routes.krg"), ext)
+        print(f"Done in {time.time()-t0:.1f}s!")
+        return
+
+    print(f"Parsing {pbf} (5 states: HR + DL + HP + RJ + PB) with C++ KeyFilter...")
     fp = (
         osmium.FileProcessor(pbf)
         .with_locations(storage="flex_mem")

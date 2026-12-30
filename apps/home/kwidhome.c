@@ -324,9 +324,16 @@ static void close_kwid_audio_apps(void) {
     if (sent > 0) F(iSleep, void(*)(U))(320);
 }
 
+static H g_pill_hwnd = 0;
+static int g_in_stock = 0;
+
+static void show_return_pill(int show);
+
 /* Reliably return to Renault MediaNav stock UI without killing AppMain.exe.
  * NOTE: PROBE_LOG.TXT shows "ULC LAUNCHER" is a [-10,-10,0,0] host window, so launching
- * AppMain.exe lets Renault's own single-instance logic raise the real stock Qt UI cleanly. */
+ * AppMain.exe lets Renault's own single-instance logic raise the real stock Qt UI cleanly.
+ * Instead of terminating KWIDHOME.EXE completely, we hide it and float a tiny KWID pill
+ * at the top-center (auto-hidden when RVC WND opens) for 1-tap return to custom UI! */
 static void switch_to_stock_ui(void) {
     close_kwid_audio_apps();
     int ok = launch_app(u"\\Storage Card\\System\\AppMain.exe", 0);
@@ -339,8 +346,9 @@ static void switch_to_stock_ui(void) {
             F(iSetForegroundWindow, int(*)(H))(ulc);
         }
     }
-    g_running = 0;
-    F(iPostQuitMessage, void(*)(int))(0);
+    g_in_stock = 1;
+    F(iShowWindow, int(*)(H, int))(g_hwnd, 0);
+    show_return_pill(1);
 }
 
 static H make_font(int h, int w) {
@@ -750,6 +758,17 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     case 0x0113: {
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
+        if (g_in_stock) {
+            /* While Stock UI is visible, keep floating KWID pill on top unless reversing! */
+            if (g_pill_hwnd) {
+                if (on) F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 0);
+                else {
+                    F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 5);
+                    F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_pill_hwnd, (H)-1, 356, 6, 88, 40, 0x10u);
+                }
+            }
+            return 0;
+        }
         if (on && !g_hidden_rvc) { F(iShowWindow, int(*)(H, int))(h, 0); g_hidden_rvc = 1; }
         else if (!on && g_hidden_rvc) {
             F(iShowWindow, int(*)(H, int))(h, 5);
@@ -770,11 +789,69 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     }
     case KWID_WM_CLOSE:
         close_kwid_audio_apps();
+        show_return_pill(0);
         g_running = 0;
         F(iPostQuitMessage, void(*)(int))(0);
         return 0;
     case KWID_WM_DESTROY:
         close_kwid_audio_apps();
+        show_return_pill(0);
+        F(iPostQuitMessage, void(*)(int))(0);
+        return 0;
+    }
+    return F(iDefWindowProcW, int(*)(H, U, U, int))(h, msg, wp, lp);
+}
+
+static void show_return_pill(int show) {
+    if (!g_pill_hwnd) return;
+    if (show) {
+        F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 5);
+        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_pill_hwnd, (H)-1, 356, 6, 88, 40, 0x40u);
+        F(iInvalidateRect, int(*)(H, const RECT *, int))(g_pill_hwnd, 0, 0);
+    } else {
+        F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 0);
+    }
+}
+
+static int pill_wnd_proc(H h, U msg, U wp, int lp) {
+    (void)wp; (void)lp;
+    switch (msg) {
+    case 0x0014: return 1;
+    case 0x000F: {
+        PAINTSTRUCT ps;
+        H dc = F(iBeginPaint, H(*)(H, PAINTSTRUCT *))(h, &ps);
+        /* Crisp indigo rounded pill painted directly with GDI-safe solid fill + white border */
+        F(iSetBkMode, int(*)(H, int))(dc, 1);
+        RECT bg = { 0, 0, 88, 40 };
+        F(iSelectObject, H(*)(H, H))(dc, g_fnt_tiny);
+        F(iSetTextColor, U(*)(H, U))(dc, 0x00FFFFFFu);
+        /* Copy solid glossy pill strip from top of g_dib (border #60A5FA, fill #1C2E58) */
+        for (int j = 0; j < 40; j++) {
+            u16 *row = &g_dib[j * SCR_W];
+            for (int i = 0; i < 88; i++) {
+                int edge = (i < 2 || i >= 86 || j < 2 || j >= 38);
+                row[i] = edge ? (u16)0x653Fu : (u16)0x1971u;
+            }
+        }
+        F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, 88, 40, g_memdc, 0, 0, 0x00CC0020u);
+        F(iDrawTextW, int(*)(H, const wchar_t *, int, RECT *, U))(dc, u"KWID UI", -1, &bg, 0x25u | 0x800u);
+        F(iEndPaint, int(*)(H, PAINTSTRUCT *))(h, &ps);
+        return 0;
+    }
+    case 0x0201:
+    case 0x0202:
+        /* 1-tap return from Stock MediaNav UI right back to KWIDHOME.EXE! */
+        g_in_stock = 0;
+        show_return_pill(0);
+        F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
+        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_hwnd, (H)-1, 0, 0, SCR_W, SCR_H, 0x40u);
+        F(iSetForegroundWindow, int(*)(H))(g_hwnd);
+        F(iInvalidateRect, int(*)(H, const RECT *, int))(g_hwnd, 0, 0);
+        return 0;
+    case KWID_WM_CLOSE:
+        g_in_stock = 0;
+        show_return_pill(0);
+        g_running = 0;
         F(iPostQuitMessage, void(*)(int))(0);
         return 0;
     }
@@ -826,12 +903,20 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_fnt_tiny  = make_font(11, 600);
 
     WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
-    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = u"KwidHomeV5";
+    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = KWID_CLS_HOME;
     F(iRegisterClassW, int(*)(const WNDCLASSW *))(&wc);
     g_hwnd = F(iCreateWindowExW, H(*)(U, const wchar_t *, const wchar_t *, U, int, int, int, int, H, H, H, void *))(
-        0, u"KwidHomeV5", u"KWID Home", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
+        0, KWID_CLS_HOME, u"KWID Home", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
     );
     if (!g_hwnd) return 3;
+
+    /* Create hidden floating return pill (shown only when user taps Back to Stock!) */
+    WNDCLASSW pc; memset(&pc, 0, sizeof(pc));
+    pc.style = 3; pc.proc = (void *)pill_wnd_proc; pc.inst = inst; pc.cls = KWID_CLS_PILL;
+    F(iRegisterClassW, int(*)(const WNDCLASSW *))(&pc);
+    g_pill_hwnd = F(iCreateWindowExW, H(*)(U, const wchar_t *, const wchar_t *, U, int, int, int, int, H, H, H, void *))(
+        0x08u /* WS_EX_TOPMOST */, KWID_CLS_PILL, u"KWID UI", 0x80000000u /* WS_POPUP */, 356, 6, 88, 40, 0, 0, inst, 0
+    );
 
     F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
     F(iSetTimer, U(*)(H, U, U, void *))(g_hwnd, 1, 100, 0);

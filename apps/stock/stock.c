@@ -84,10 +84,10 @@ static void log_w(const wchar_t *s) {
 }
 
 static void close_kwid_apps(void) {
-    static const wchar_t *cls[5] = {
-        u"KwidHomeV5", u"KwidPlayerV3", u"KwidMapV6", u"KwidVideoV1", u"SnurkPlayer"
+    static const wchar_t *cls[7] = {
+        u"KwidPillV1", u"KwidVidBarV1", u"KwidHomeV5", u"KwidPlayerV3", u"KwidMapV6", u"KwidVideoV1", u"SnurkPlayer"
     };
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 7; i++) {
         H w = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(cls[i], 0);
         if (w) {
             F(iPostMessageW, int(*)(H, U, U, int))(w, 0x8001u /* release audio */, 0, 0);

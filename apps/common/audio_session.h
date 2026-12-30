@@ -8,8 +8,10 @@
 #define KWID_AUDIO_SESSION_H
 
 #define KWID_CLS_HOME    u"KwidHomeV5"
+#define KWID_CLS_PILL    u"KwidPillV1"
 #define KWID_CLS_PLAYER  u"KwidPlayerV3"
 #define KWID_CLS_VIDEO   u"KwidVideoV1"
+#define KWID_CLS_VIDBAR  u"KwidVidBarV1"
 #define KWID_CLS_MAP     u"KwidMapV6"
 #define KWID_CLS_STOCK   u"KwidStockV1"
 #define KWID_CLS_SNURK   u"SnurkPlayer"

@@ -1,20 +1,37 @@
-# kwid-wince-mod (v10.0)
+# kwid-wince-mod (v11.0)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
 > **Hardware verified via `PROBE_LOG.TXT`:** **MIPS32 LE** (`Au1320`, 1-core, ~500 MHz), **233 MB RAM** (~203 MB free), WinCE 6.0, `800×480` 4-wire single-touch resistive screen.
-> **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~60 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
+> **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~63 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app (plus floating pills/bars) checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
 
-## Download Ready-to-Use USB Pack (`v10.0`)
+## Download Ready-to-Use USB Pack (`v11.0`)
 
-- **Complete USB Pack (All EXEs + UI Assets + Full 5-State Offline Maps):**
-  **[Download `kwid-usb-pack.zip` (29.7 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
-- **Standalone `MAP.EXE` v9.0 only:**
-  **[Download `MAP.EXE` (47 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/MAP.EXE)**
+- **Complete USB Pack (All EXEs + UI Assets + Full 5-State Offline Maps + `KRG2` Routing):**
+  **[Download `kwid-usb-pack.zip` (31.3 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+- **Standalone `MAP.EXE` v9.1:**
+  **[Download `MAP.EXE` (49 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/MAP.EXE)**
 
-> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
-> - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy the suite safely into `\Storage Card4\KWID\`.
-> - To return to stock MediaNav (or completely uninstall `\Storage Card4\KWID\`), use **`Back to Stock`** in All Apps or run **`STOCK.EXE`**.
+> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy converted videos into `KWID\VIDEO\`.
+> - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy cleanly into **`\Storage Card4\KWID\`** (stock OS untouched).
+> - **Two-way UI switcher:** Tap **`Back to Stock`** in All Apps → raises Renault MediaNav **and** floats a small **`KWID UI`** pill at the top center (auto-hidden when reversing) so you can jump **back to custom UI in 1 tap** without modifying `AppMain.exe`.
+> - **1-tap Revert / Uninstall:** Run **`STOCK.EXE`** → tap **`UNINSTALL + BACK TO STOCK`** to delete ONLY `\Storage Card4\KWID\` and restore pure stock MediaNav.
+
+## What's New in v11.0 (Fixes from Real Car Logs!)
+
+- **Fixed Map Routing Accuracy (`routes.krg` → `KRG2`, `MAP.EXE` v9.1):**
+  - Replaced `0.1 km` (`100 m` minimum!) edge rounding with **1-meter precision (`u16 dist_m`)** so A\* no longer penalizes real multi-intersection highways (saved `7.5 km` bogus detour on `Hisar→Delhi` and `15.5 km` on `Delhi→Jaipur`).
+  - Added true **`oneway=yes/1/true`, `junction=roundabout`, and `oneway=-1`** direction support + curve-bend preservation (`260,345` nodes, `498,463` directed edges, `9.75 MB`).
+  - Fixed `ibearing_deg` `cos(28.5°)` scaling, added exact **point-to-segment snapping**, filtered `< 25 m` median stubs, stopped showing destination name on intermediate turns, and formatted `>= 1000 m` turns as `X.X km ahead`.
+- **Upgraded `VIDEO.EXE` v3.0 — Modern Cinema Hub + Live `PREV` / `NEXT` Overlay Bar:**
+  - Sleek obsidian-indigo UI with large **`|<< PREV`**, **`PLAY >`**, and **`NEXT >>|`** buttons + playlist counter.
+  - Shows a **floating top overlay bar (`KwidVidBarV1`, `800×46`)** above `SnurkPlayer.exe` with **`< LIST` | `filename (i/N)` | `|<< PREV` | `NEXT >>|`** (auto-hides on `RVC WND` reverse camera!).
+  - Tuned [convert_video_for_kwid.py](tools/convert_video_for_kwid.py) default to **`320×192 @ 15 fps` H.264 Baseline** (matching `SnurkPlayer v0.3.0`'s own recommendation for this codec-less 500 MHz MIPS32 CPU; optional `--400p` for `400×240 @ 12 fps`).
+- **2-Way `Back to Stock` ↔ `KWID UI` Return Pill (`KWIDHOME.EXE` + `STOCK.EXE`):**
+  - Tapping **`Back to Stock`** keeps a tiny always-on-top **`KWID UI`** pill at the top center (auto-hidden when reversing) so you can toggle between Stock MediaNav and `KWIDHOME.EXE` in **1 tap** with zero firmware edits.
+  - **`STOCK.EXE`** cleanly closes the pill/video bar and provides **`UNINSTALL + BACK TO STOCK`** to remove `\Storage Card4\KWID\`.
+- **Verified Audio Root Cause (`AUDIO_LOG.TXT` + `PROBE_LOG.TXT`):**
+  - `PLAYER.EXE` decodes loudly and writes cleanly (`waveOutOpen dev0=0`, `write_rc=0`, `pcm_peak=24226`, `post_vol=0xD998D998`). Silence occurs because **`MicomManager.exe`** (`COM2:` 300k baud, `mixerGetNumDevs=0`) mutes the physical speaker amp when running from WinCE Desktop without an active stock MediaNav audio source. See **Honest Hardware Limits** below for the safe workaround.
 
 ## What's New in v10.0 (Phase 4 — Full 5-State Offline Vector Maps!)
 
@@ -104,20 +121,20 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `KWIDHOME.EXE` | 24,064 B | `eaa2ec7b44827ed30fe1a105e363523e2b8cbccb8acd6a472f6962ccf61754a6` |
+| `KWIDHOME.EXE` (v11.0) | 22,528 B | `9836fbe6e6bcb341e4a87aceaceba16cd25021a973f8d5e4fd950aec6285f40d` |
 | `PLAYER.EXE` | 98,304 B | `d19058d6c03e2d642d6ce416ded55d20c3d7e3cd68779ba2b27da737230c4aa3` |
-| `VIDEO.EXE` | 17,920 B | `8ebec58770efeac2b7d838defe9c2a2c62f177febc148de377a68c6672f98f09` |
+| `VIDEO.EXE` (v3.0) | 19,968 B | `7f01fda3ac72b819779f08bb5fde964f22c0db08812fb9d5486a70862ec0928f` |
 | `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
-| `MAP.EXE` (v9.0) | 48,128 B | `970958b568da73d00dda871fc0ad7fc6d6ae7ab72400009560e8982c9f08f42f` |
+| `MAP.EXE` (v9.1) | 50,176 B | `e34ef2da2e672d3e9631566d7737a7613d1c075a6cee537e10e94d096f25733e` |
 | `INSTALL.EXE` | 17,408 B | `1df6be8f1e50f28b13ee87c954f62730aabd219de6b5437db0cc745551071cbe` |
-| `STOCK.EXE` | 9,216 B | `ca27480431629c13a40e25b0ae7c6ce586a474a4e4096a6a5b849caee510a78f` |
+| `STOCK.EXE` (v11.0) | 9,216 B | `267d15e6882218ee578d401fd6d485eb925fa70201346572693b2833fe29d550` |
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 9,728 B | `e39723cadea6e1cb868d8e2e0a3bb3c1720365f81bd2f7140b720cd08e5c36a0` |
 | `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
 | `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
-| `KWID/MAP/routes.krg` (in zip) | 7,113,926 B | `cb5719925bccecf9b7c4920b1bfb8c8815383637e2b08342c8a0684354912d45` |
-| `kwid-usb-pack.zip` (complete v10.0) | 31,166,225 B | `1f3595514923799033deeef8a845cb693292d6ac0f753606af1ab1c9716eb0ac` |
+| `KWID/MAP/routes.krg` (`KRG2`, in zip) | 10,221,778 B | `8fdb851dd90d515c38d80faff9788979ad20987c85e22c53aa6687c3590d7644` |
+| `kwid-usb-pack.zip` (complete v11.0) | 32,853,333 B | `2d464c3da5b81aa6c30b324ad5e6cc8c1324d6bb1712de85ac5456626e5e05c2` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
