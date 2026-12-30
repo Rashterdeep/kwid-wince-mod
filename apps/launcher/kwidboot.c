@@ -76,10 +76,6 @@ static const wchar_t *const CLS_CTRL     = u"KwidBootV1";
 static const wchar_t *const CLS_PILL     = u"KwidBootPillV1";
 static const wchar_t *const CLS_OLD_PILL = u"KwidPillV1";
 static const wchar_t *const CLS_HOME     = u"KwidHomeV5";
-static const wchar_t *const CLS_PLAYER   = u"KwidPlayerV3";
-static const wchar_t *const CLS_MAP      = u"KwidMapV6";
-static const wchar_t *const CLS_VIDEO    = u"KwidVideoV1";
-static const wchar_t *const CLS_VIDBAR   = u"KwidVidBarV1";
 static const wchar_t *const CLS_RVC      = u"RVC WND";
 static const wchar_t *const LOG_PATH     = u"\\MD\\BOOT_LOG.TXT";
 
@@ -92,6 +88,7 @@ static int g_waiting_home = 0;
 static int g_fail_count = 0;
 static U g_wait_start_tick = 0;
 static U g_last_tick = 0;
+static U g_hide_until_tick = 0;
 static int g_switch_count = 0;
 static int g_was_rvc = 0;
 static int g_was_call = 0;
@@ -100,7 +97,6 @@ static int g_tick_div = 0;
 static int g_seen_cnt = 0;
 static char g_seen_cls[MAX_SEEN_CLS][48];
 
-static int wlen(const wchar_t *s) { int i = 0; while (s[i]) i++; return i; }
 static void wcpy(wchar_t *d, const wchar_t *s, int m) { int i = 0; while (s[i] && i < m - 1) { d[i] = s[i]; i++; } d[i] = 0; }
 static int weq_i(const wchar_t *a, const wchar_t *b) {
     while (*a && *b) {
@@ -340,8 +336,10 @@ static void open_kwid_home(void) {
 
     H existing = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(CLS_HOME, 0);
     if (existing) {
+        g_hide_until_tick = F(iGetTickCount, U(*)(void))() + 600u;
         show_pill(0);
         F(iShowWindow, int(*)(H, int))(existing, 5);
+        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(existing, (H)-2 /* HWND_NOTOPMOST */, 0, 0, 800, 480, 0x40u);
         F(iSetForegroundWindow, int(*)(H))(existing);
         g_fail_count = 0;
         g_waiting_home = 0;
@@ -349,6 +347,7 @@ static void open_kwid_home(void) {
         return;
     }
 
+    g_hide_until_tick = F(iGetTickCount, U(*)(void))() + 600u;
     show_pill(0);
     PROCINFO pi; memset(&pi, 0, sizeof(pi));
     int ok = F(iCreateProcessW, int(*)(const wchar_t *, const wchar_t *, void *, void *, int, U, void *, const wchar_t *, void *, PROCINFO *))(
@@ -482,8 +481,14 @@ static int ctrl_wnd_proc(H h, U msg, U wp, int lp) {
             g_was_rvc = rvc_on;
         }
 
-        /* Scan visible windows every 500 ms (lightweight: 10-20 windows max on WinCE) */
-        if (++g_tick_div >= 5) {
+        int kw_on = kwid_app_visible();
+        if (kw_on) {
+            /* Keep hysteresis warm so transitioning between KWID apps never flashes the pill */
+            g_hide_until_tick = now + 350u;
+        }
+
+        /* Scan visible windows every 500 ms ONLY while Stock/WinCE is in front (zero CPU overhead during playback!) */
+        if (!kw_on && ++g_tick_div >= 5) {
             g_tick_div = 0;
             g_call_found = 0;
             F(iEnumWindows, int(*)(int(*)(H, int), int))(enum_watch_cb, 0);
@@ -493,8 +498,8 @@ static int ctrl_wnd_proc(H h, U msg, U wp, int lp) {
             }
         }
 
-        int kw_on = kwid_app_visible();
-        if (rvc_on || g_was_call || kw_on || g_waiting_home || g_disabled) {
+        int in_hyst = (g_hide_until_tick != 0) && ((int)(g_hide_until_tick - now) > 0);
+        if (rvc_on || g_was_call || kw_on || g_waiting_home || g_disabled || in_hyst) {
             show_pill(0);
         } else {
             show_pill(1);

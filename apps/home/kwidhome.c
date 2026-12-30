@@ -327,26 +327,32 @@ static void close_kwid_audio_apps(void) {
 static H g_pill_hwnd = 0;
 static int g_in_stock = 0;
 
+static int g_pill_shown = 0;
+
 static void show_return_pill(int show);
 
-/* Reliably return to Renault MediaNav stock UI without killing AppMain.exe.
- * NOTE: PROBE_LOG.TXT shows "ULC LAUNCHER" is a [-10,-10,0,0] host window, so launching
- * AppMain.exe lets Renault's own single-instance logic raise the real stock Qt UI cleanly.
- * Instead of terminating KWIDHOME.EXE completely, we hide it and float a tiny KWID pill
- * at the top-center (auto-hidden when RVC WND opens) for 1-tap return to custom UI! */
+/* Return to Renault MediaNav stock UI without killing AppMain.exe.
+ * If KwidBootV1 (KWIDBOOT.EXE) is running, it owns the floating pill — we stay silent.
+ * NOTE: When running in WinCE Desktop mode (explorer.exe), AppMain.exe cannot be started
+ * directly on LAN5200WR2 9.1.3; we still release audio cleanly and hide KWIDHOME. */
 static void switch_to_stock_ui(void) {
     close_kwid_audio_apps();
-    int ok = launch_app(u"\\Storage Card\\System\\AppMain.exe", 0);
-    log_home("HOME_SWITCH_STOCK_LAUNCH", (U)ok);
-    if (!ok) {
-        H ulc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_ULC_CLS, 0);
-        if (ulc) {
-            log_home("HOME_SWITCH_STOCK_FALLBACK_ULC", 1);
-            F(iShowWindow, int(*)(H, int))(ulc, 5);
-            F(iSetForegroundWindow, int(*)(H))(ulc);
+    g_in_stock = 1;
+    int in_wince = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"DesktopExplorerWindow", 0) != 0);
+    if (in_wince) {
+        log_home("HOME_SWITCH_IN_WINCE_MODE", 1);
+    } else {
+        int ok = launch_app(u"\\Storage Card\\System\\AppMain.exe", 0);
+        log_home("HOME_SWITCH_STOCK_LAUNCH", (U)ok);
+        if (!ok) {
+            H ulc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_ULC_CLS, 0);
+            if (ulc) {
+                log_home("HOME_SWITCH_STOCK_FALLBACK_ULC", 1);
+                F(iShowWindow, int(*)(H, int))(ulc, 5);
+                F(iSetForegroundWindow, int(*)(H))(ulc);
+            }
         }
     }
-    g_in_stock = 1;
     F(iShowWindow, int(*)(H, int))(g_hwnd, 0);
     show_return_pill(1);
 }
@@ -759,14 +765,16 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (g_in_stock) {
-            /* While Stock UI is visible, keep floating KWID pill on top unless reversing! */
-            if (g_pill_hwnd) {
-                if (on) F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 0);
-                else {
-                    F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 5);
-                    F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_pill_hwnd, (H)-1, 356, 6, 88, 40, 0x10u);
-                }
+            /* If a child KWID app is now visible, exit stock mode & hide pill cleanly! */
+            if (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_PLAYER, 0) ||
+                F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_MAP, 0) ||
+                F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_VIDEO, 0)) {
+                g_in_stock = 0;
+                show_return_pill(0);
+                return 0;
             }
+            /* While Stock UI is visible, show pill non-activatingly (once) unless reversing */
+            show_return_pill(!on);
             return 0;
         }
         if (on && !g_hidden_rvc) { F(iShowWindow, int(*)(H, int))(h, 0); g_hidden_rvc = 1; }
@@ -804,12 +812,27 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
 
 static void show_return_pill(int show) {
     if (!g_pill_hwnd) return;
+    /* If resident KWIDBOOT.EXE (KwidBootV1) is running, IT owns the single floating pill! */
+    if (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"KwidBootV1", 0)) {
+        if (g_pill_shown) {
+            F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 0);
+            g_pill_shown = 0;
+        }
+        return;
+    }
     if (show) {
-        F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 5);
-        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_pill_hwnd, (H)-1, 356, 6, 88, 40, 0x40u);
-        F(iInvalidateRect, int(*)(H, const RECT *, int))(g_pill_hwnd, 0, 0);
+        if (!g_pill_shown) {
+            /* SWP_NOACTIVATE (0x10) | SWP_SHOWWINDOW (0x40) + SW_SHOWNA (8) -> never steal focus! */
+            F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_pill_hwnd, (H)-1, 356, 6, 88, 40, 0x0010u | 0x0040u);
+            F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 8 /* SW_SHOWNA */);
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(g_pill_hwnd, 0, 0);
+            g_pill_shown = 1;
+        }
     } else {
-        F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 0);
+        if (g_pill_shown) {
+            F(iShowWindow, int(*)(H, int))(g_pill_hwnd, 0);
+            g_pill_shown = 0;
+        }
     }
 }
 
@@ -817,6 +840,7 @@ static int pill_wnd_proc(H h, U msg, U wp, int lp) {
     (void)wp; (void)lp;
     switch (msg) {
     case 0x0014: return 1;
+    case 0x0021: return 3; /* WM_MOUSEACTIVATE -> MA_NOACTIVATE */
     case 0x000F: {
         PAINTSTRUCT ps;
         H dc = F(iBeginPaint, H(*)(H, PAINTSTRUCT *))(h, &ps);
@@ -840,11 +864,11 @@ static int pill_wnd_proc(H h, U msg, U wp, int lp) {
     }
     case 0x0201:
     case 0x0202:
-        /* 1-tap return from Stock MediaNav UI right back to KWIDHOME.EXE! */
+        /* 1-tap return from Stock MediaNav UI right back to KWIDHOME.EXE (HWND_NOTOPMOST so child apps open on top!) */
         g_in_stock = 0;
         show_return_pill(0);
         F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
-        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_hwnd, (H)-1, 0, 0, SCR_W, SCR_H, 0x40u);
+        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_hwnd, (H)-2 /* HWND_NOTOPMOST */, 0, 0, SCR_W, SCR_H, 0x40u);
         F(iSetForegroundWindow, int(*)(H))(g_hwnd);
         F(iInvalidateRect, int(*)(H, const RECT *, int))(g_hwnd, 0, 0);
         return 0;

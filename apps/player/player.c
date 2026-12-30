@@ -459,6 +459,8 @@ static U g_last_hw_cb = 0;        /* Last waveOutGetPosition byte count */
 static int g_write_err_cnt = 0;
 static int g_recover_tries = 0;
 static int g_resume_on_activate = 0;
+static int g_deact_pending = 0;
+static U g_deact_tick = 0;
 static U g_resume_byte_pos = 0;
 static int g_track_ended = 0;
 static int g_need_full_paint = 0;
@@ -1490,21 +1492,24 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         U state = wp & 0xFFFFu;
         log_audio("WM_ACTIVATE", state);
         if (state == 0) {
-            /* Lost foreground (Desktop / Stock / another app): release DEV 0 cleanly! */
+            /* Debounce deactivation by 300 ms so brief WinCE focus blips never stall at 00:00.
+               (KWID_MSG_RELEASE_AUDIO / WM_CLOSE still release DEV 0 immediately!) */
             lock_audio();
             if (g_playing && !g_audio_paused) {
-                g_resume_on_activate = 1;
-                g_resume_byte_pos = g_last_pos_bytes;
-                release_waveout_locked("waveOutClose deactivate");
+                g_deact_pending = 1;
+                g_deact_tick = F(iGetTickCount, U(*)(void))();
             }
             unlock_audio();
-        } else if (g_resume_on_activate) {
-            /* Regained foreground: reacquire DEV 0 and restore volume + position! */
+        } else {
             lock_audio();
-            U rpos = g_resume_byte_pos;
-            g_resume_on_activate = 0;
-            if (g_file != (H)-1 && g_data_len > 0)
-                reopen_and_resume_locked(rpos, "WM_ACTIVATE_RESUME");
+            if (g_deact_pending) {
+                g_deact_pending = 0;
+            } else if (g_resume_on_activate) {
+                U rpos = g_resume_byte_pos;
+                g_resume_on_activate = 0;
+                if (g_file != (H)-1 && g_data_len > 0)
+                    reopen_and_resume_locked(rpos, "WM_ACTIVATE_RESUME");
+            }
             unlock_audio();
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
         }
@@ -1613,6 +1618,21 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         return 0;
     }
     case 0x0113: {
+        if (g_deact_pending) {
+            U now_t = F(iGetTickCount, U(*)(void))();
+            if ((now_t - g_deact_tick) >= 300u) {
+                lock_audio();
+                if (g_deact_pending) {
+                    g_deact_pending = 0;
+                    if (g_playing && !g_audio_paused) {
+                        g_resume_on_activate = 1;
+                        g_resume_byte_pos = g_last_pos_bytes;
+                        release_waveout_locked("waveOutClose deactivate");
+                    }
+                }
+                unlock_audio();
+            }
+        }
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (on && !g_hidden_rvc) { F(iShowWindow, int(*)(H, int))(h, 0); g_hidden_rvc = 1; }
