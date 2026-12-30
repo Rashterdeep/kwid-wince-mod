@@ -15,6 +15,8 @@ typedef void *H;
 extern void *IAT[];
 extern char __bss_start[], __bss_end[];
 
+#include "../common/audio_session.h"
+
 enum {
     iFindFirstFileW, iFindNextFileW, iFindClose,
     iCreateProcessW, iGetLocalTime,
@@ -28,6 +30,10 @@ enum {
     iPeekMessageW, iTranslateMessage, iDispatchMessageW, iPostQuitMessage,
     iSetTimer, iKillTimer, iSleep,
     iCreateFileW, iReadFile, iCloseHandle,
+    iWriteFile, iSetFilePointer, iGetTickCount,
+    iPostMessageW, iSetForegroundWindow,
+    iLoadLibraryW, iFreeLibrary,
+    iwaveOutGetNumDevs, iwaveOutOpen, iwaveOutClose, iwaveOutGetVolume, iwaveOutSetVolume,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -60,16 +66,23 @@ typedef struct {
     wchar_t name[260];
 } WIN32_FIND_DATAW;
 typedef struct { H proc, thread; U pid, tid; } PROCINFO;
+typedef struct {
+    u16 wFormatTag, nChannels; U nSamplesPerSec, nAvgBytesPerSec;
+    u16 nBlockAlign, wBitsPerSample, cbSize;
+} WAVEFORMATEX;
 
 #define SCR_W 800
 #define SCR_H 480
 #define MAX_VIDS 64
-#define ROWS_PER_PAGE 6
+#define ROWS_PER_PAGE 5
+#define ROW_Y0 94
+#define ROW_H  56
+#define ROW_STEP 62
 
 static H g_hwnd, g_memdc, g_bmp;
 static u16 *g_dib;
 static u16 g_bg[SCR_W * SCR_H];
-static int g_bg_ok = 0, g_light = 0;
+static int g_bg_ok = 0, g_light = 0, g_dshow_ok = 0;
 static H g_fnt_big, g_fnt_mid, g_fnt_sm, g_fnt_tiny;
 static int g_running = 1, g_hidden_rvc = 0;
 
@@ -173,8 +186,82 @@ static void load_theme_and_bg(void) {
     }
 }
 
+static void fmt_u_a(char *o, U v) {
+    char t[12]; int i = 0, j = 0; if (!v) { o[0] = '0'; o[1] = 0; return; }
+    while (v) { t[i++] = (char)('0' + (v % 10)); v /= 10; }
+    while (i) o[j++] = t[--i]; o[j] = 0;
+}
+static void log_line_to(const wchar_t *path, const char *tag, U val) {
+    H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(path, 0x40000000u, 0, 0, 4, 0x80, 0);
+    if (f == (H)-1) return;
+    U sz = F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 2);
+    if (sz > KWID_LOG_MAX_BYTES) F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 0);
+    char b[160]; int p = 0;
+    b[p++] = '[';
+    char ts[12]; fmt_u_a(ts, F(iGetTickCount, U(*)(void))());
+    for (int i = 0; ts[i] && p < 140; i++) b[p++] = ts[i];
+    b[p++] = ']'; b[p++] = ' ';
+    for (int i = 0; tag[i] && p < 140; i++) b[p++] = tag[i];
+    b[p++] = '=';
+    char vs[12]; fmt_u_a(vs, val);
+    for (int i = 0; vs[i] && p < 156; i++) b[p++] = vs[i];
+    b[p++] = '\r'; b[p++] = '\n';
+    U w = 0; F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, b, (U)p, &w, 0);
+    F(iCloseHandle, int(*)(H))(f);
+}
+
+/* Check read-only whether quartz.dll (DirectShow) exists on this head unit */
+static void probe_dshow(void) {
+    H q = F(iLoadLibraryW, H(*)(const wchar_t *))(u"quartz.dll");
+    if (q) {
+        g_dshow_ok = 1;
+        F(iFreeLibrary, int(*)(H))(q);
+    } else {
+        g_dshow_ok = 0;
+    }
+    log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_DSHOW_QUARTZ", (U)g_dshow_ok);
+}
+
+/* Single audio-session handoff: release PLAYER.EXE and ensure DEV 0 is unmuted & free */
+static void ensure_audio_handoff(void) {
+    H pw = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_PLAYER, 0);
+    if (pw) {
+        F(iPostMessageW, int(*)(H, U, U, int))(pw, KWID_MSG_RELEASE_AUDIO, 0, 0);
+        log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_SENT_RELEASE_TO_PLAYER", 1);
+        F(iSleep, void(*)(U))(250);
+    }
+    U devs = F(iwaveOutGetNumDevs, U(*)(void))();
+    log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_PREP_NUMDEVS", devs);
+    if (devs > 0) {
+        WAVEFORMATEX wfx; memset(&wfx, 0, sizeof(wfx));
+        wfx.wFormatTag = 1; wfx.nChannels = 2; wfx.nSamplesPerSec = 48000u;
+        wfx.wBitsPerSample = 16; wfx.nBlockAlign = 4; wfx.nAvgBytesPerSec = 192000u;
+        H th = 0;
+        U rc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(&th, 0, &wfx, 0, 0, 0);
+        log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_PREP_DEV0_OPEN", rc);
+        if (rc == 0 && th) {
+            U vol = 0;
+            F(iwaveOutGetVolume, U(*)(H, U *))(th, &vol);
+            log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_PREP_DEV0_PREVOL", vol);
+            if (vol == 0) {
+                U vrc = F(iwaveOutSetVolume, U(*)(H, U))(th, 0xFFFFFFFFu);
+                log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_PREP_UNMUTE_RC", vrc);
+            }
+            F(iwaveOutClose, U(*)(H))(th);
+            log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_PREP_DEV0_CLOSED", 0);
+        }
+    }
+}
+
 static int launch_video(int idx) {
     if (idx < 0 || idx >= g_cnt) return 0;
+    ensure_audio_handoff();
+    /* Close any prior SnurkPlayer window so it releases DEV 0 cleanly */
+    H old_sp = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_SNURK, 0);
+    if (old_sp) {
+        F(iPostMessageW, int(*)(H, U, U, int))(old_sp, KWID_WM_CLOSE, 0, 0);
+        F(iSleep, void(*)(U))(250);
+    }
     /* SnurkPlayer requires unquoted raw UTF-16 path starting with \MD\ */
     PROCINFO pi; memset(&pi, 0, sizeof(pi));
     int ok = F(iCreateProcessW, int(*)(const wchar_t *, const wchar_t *, void *, void *, int, U, void *, const wchar_t *, void *, PROCINFO *))(
@@ -186,6 +273,7 @@ static int launch_video(int idx) {
             u"\\Storage Card4\\KWID\\SnurkPlayer.exe", g_path[idx], 0, 0, 0, 0, 0, 0, 0, &pi
         );
     }
+    log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_LAUNCH_SNURK_OK", (U)ok);
     if (ok) {
         if (pi.proc) F(iCloseHandle, int(*)(H))(pi.proc);
         if (pi.thread) F(iCloseHandle, int(*)(H))(pi.thread);
@@ -260,94 +348,109 @@ static void paint_all(H dc) {
     U c_sub  = g_light ? 0x00645040u : 0x00B8C5D6u;
     U c_acc  = g_light ? 0x00EB6325u : 0x00F8BD38u;
 
-    /* Header bar */
-    draw_rr(24, 16, 752, 56, 18, card_r, card_g, card_b, card_a);
-    draw_rr_border(24, 16, 752, 56, 18, br_r, br_g, br_b, br_a);
-    draw_rr(36, 26, 108, 36, 12, g_light ? 226 : 42, g_light ? 232 : 52, g_light ? 240 : 72, 245);
-    draw_rr(654, 26, 108, 36, 12, 37, 99, 235, 240);
+    /* Header bar (>= 56 px tall buttons for resistive touch accuracy) */
+    draw_rr(20, 12, 760, 68, 18, card_r, card_g, card_b, card_a);
+    draw_rr_border(20, 12, 760, 68, 18, br_r, br_g, br_b, br_a);
+    draw_rr(28, 18, 118, 56, 14, g_light ? 226 : 42, g_light ? 232 : 52, g_light ? 240 : 72, 245);
+    draw_rr(654, 18, 118, 56, 14, 37, 99, 235, 240);
 
-    /* Main video list */
-    draw_rr(24, 84, 752, 328, 20, card_r, card_g, card_b, card_a);
-    draw_rr_border(24, 84, 752, 328, 20, br_r, br_g, br_b, br_a);
+    /* Main video list — 5 large 56 px tall rows */
+    draw_rr(20, 86, 760, 322, 20, card_r, card_g, card_b, card_a);
+    draw_rr_border(20, 86, 760, 322, 20, br_r, br_g, br_b, br_a);
     if (g_cnt == 0) {
-        draw_rr(110, 174, 580, 140, 18, g_light ? 240 : 30, g_light ? 244 : 38, g_light ? 250 : 54, 242);
-        draw_rr_border(110, 174, 580, 140, 18, br_r, br_g, br_b, br_a);
+        draw_rr(96, 168, 608, 150, 18, g_light ? 240 : 30, g_light ? 244 : 38, g_light ? 250 : 54, 242);
+        draw_rr_border(96, 168, 608, 150, 18, br_r, br_g, br_b, br_a);
     } else {
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             int idx = g_scroll + i;
             if (idx >= g_cnt) break;
-            int ry = 100 + i * 50;
-            draw_rr(40, ry, 720, 44, 12, g_light ? 238 : 32, g_light ? 242 : 40, g_light ? 248 : 56, 242);
-            draw_rr_border(40, ry, 720, 44, 12, br_r, br_g, br_b, g_light ? 70 : 28);
+            int ry = ROW_Y0 + i * ROW_STEP;
+            draw_rr(32, ry, 736, ROW_H, 14, g_light ? 238 : 32, g_light ? 242 : 40, g_light ? 248 : 56, 242);
+            draw_rr_border(32, ry, 736, ROW_H, 14, br_r, br_g, br_b, g_light ? 70 : 28);
             int br = 37, bg = 99, bb = 235;
             if (g_ext[idx] == 2) { br = 124; bg = 58; bb = 237; }
             else if (g_ext[idx] == 3) { br = 16; bg = 160; bb = 128; }
-            draw_rr(52, ry + 10, 52, 24, 8, br, bg, bb, 250);
-            /* Emerald PLAY pill on right of each row */
-            draw_rr(692, ry + 9, 56, 26, 10, 16, 160, 128, 240);
+            draw_rr(46, ry + 14, 56, 28, 8, br, bg, bb, 250);
+            /* Emerald PLAY pill (>= 40 px inner badge inside 56 px row) */
+            draw_rr(680, ry + 8, 76, 40, 12, 16, 160, 128, 240);
         }
     }
 
-    /* Footer controls */
-    draw_rr(24, 424, 466, 40, 14, card_r, card_g, card_b, card_a);
-    draw_rr_border(24, 424, 466, 40, 14, br_r, br_g, br_b, br_a);
-    draw_rr(502, 424, 86, 40, 14, g_light ? 226 : 42, g_light ? 232 : 52, g_light ? 240 : 72, 245);
-    draw_rr(598, 424, 86, 40, 14, g_light ? 226 : 42, g_light ? 232 : 52, g_light ? 240 : 72, 245);
-    draw_rr(694, 424, 82, 40, 14, 190, 52, 68, 240);
+    /* Footer controls — 56 px tall touch targets */
+    draw_rr(20, 414, 468, 56, 16, card_r, card_g, card_b, card_a);
+    draw_rr_border(20, 414, 468, 56, 16, br_r, br_g, br_b, br_a);
+    draw_rr(496, 414, 90, 56, 14, g_light ? 226 : 42, g_light ? 232 : 52, g_light ? 240 : 72, 245);
+    draw_rr(594, 414, 90, 56, 14, g_light ? 226 : 42, g_light ? 232 : 52, g_light ? 240 : 72, 245);
+    draw_rr(692, 414, 88, 56, 14, 190, 52, 68, 240);
 
     F(iSetBkMode, int(*)(H, int))(g_memdc, 1);
-    draw_txt(g_memdc, g_fnt_sm, 36, 26, 108, 36, u"< Back", c_main, 0x25);
-    draw_txt(g_memdc, g_fnt_big, 158, 19, 484, 30, u"USB Video Player", c_main, 0x25);
-    draw_txt(g_memdc, g_fnt_tiny, 158, 47, 484, 18, u"Tip: Convert to 400x240 Baseline MP4 for smooth 24 fps playback", c_acc, 0x25);
-    draw_txt(g_memdc, g_fnt_sm, 654, 26, 108, 36, u"Refresh", 0x00FFFFFFu, 0x25);
+    draw_txt(g_memdc, g_fnt_mid, 28, 18, 118, 56, u"< Back", c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_big, 156, 18, 488, 30, u"USB Video Player", c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_tiny, 156, 48, 488, 20,
+        g_dshow_ok ? u"Convert videos to 400x240 Baseline MP4 for smooth playback (DS: found)"
+                   : u"Convert videos to 400x240 Baseline MP4 for smooth playback (DS: absent)",
+        c_acc, 0x25);
+    draw_txt(g_memdc, g_fnt_mid, 654, 18, 118, 56, u"Refresh", 0x00FFFFFFu, 0x25);
 
     if (g_cnt == 0) {
-        draw_txt(g_memdc, g_fnt_mid, 130, 198, 540, 32, u"No videos found on USB drive (\\MD\\)", c_main, 0x25);
-        draw_txt(g_memdc, g_fnt_sm, 130, 238, 540, 44, u"Copy .mp4, .mkv, or .avi files into \\MD\\KWID\\VIDEO\\\nUse 400x240 H.264 Baseline (no B-frames) for smooth playback.", c_sub, 0x05);
+        draw_txt(g_memdc, g_fnt_big, 112, 192, 576, 36, u"No videos found on USB drive (\\MD\\)", c_main, 0x25);
+        draw_txt(g_memdc, g_fnt_sm, 112, 236, 576, 54,
+            u"Copy .mp4, .mkv, or .avi files into \\MD\\KWID\\VIDEO\\\n"
+            u"Use tools\\convert_video_for_kwid.bat on PC (400x240 H.264 Baseline)\n"
+            u"for smooth 20-24 fps playback on this head unit.",
+            c_sub, 0x05);
     } else {
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             int idx = g_scroll + i;
             if (idx >= g_cnt) break;
-            int ry = 100 + i * 50;
+            int ry = ROW_Y0 + i * ROW_STEP;
             const wchar_t *ext_s = g_ext[idx] == 1 ? u"MP4" : (g_ext[idx] == 2 ? u"MKV" : u"AVI");
-            draw_txt(g_memdc, g_fnt_tiny, 52, ry + 10, 52, 24, ext_s, 0x00FFFFFFu, 0x25);
-            draw_txt(g_memdc, g_fnt_mid, 118, ry, 492, 44, g_name[idx], c_main, 0x24);
+            draw_txt(g_memdc, g_fnt_tiny, 46, ry + 14, 56, 28, ext_s, 0x00FFFFFFu, 0x25);
+            draw_txt(g_memdc, g_fnt_mid, 114, ry, 488, ROW_H, g_name[idx], c_main, 0x24);
             wchar_t sz[20]; fmt_u_w(sz, g_size_mb[idx]); wcat(sz, u" MB", 20);
-            draw_txt(g_memdc, g_fnt_tiny, 612, ry, 72, 44, sz, c_sub, 0x26);
-            draw_txt(g_memdc, g_fnt_tiny, 692, ry + 9, 56, 26, u"PLAY >", 0x00FFFFFFu, 0x25);
+            draw_txt(g_memdc, g_fnt_sm, 606, ry, 68, ROW_H, sz, c_sub, 0x26);
+            draw_txt(g_memdc, g_fnt_sm, 680, ry + 8, 76, 40, u"PLAY >", 0x00FFFFFFu, 0x25);
         }
     }
 
-    draw_txt(g_memdc, g_fnt_tiny, 38, 424, 440, 40, g_status, c_sub, 0x24);
-    draw_txt(g_memdc, g_fnt_sm, 502, 424, 86, 40, u"Up", c_main, 0x25);
-    draw_txt(g_memdc, g_fnt_sm, 598, 424, 86, 40, u"Down", c_main, 0x25);
-    draw_txt(g_memdc, g_fnt_sm, 694, 424, 82, 40, u"Close", 0x00FFFFFFu, 0x25);
+    draw_txt(g_memdc, g_fnt_sm, 36, 414, 438, 56, g_status, c_sub, 0x24);
+    draw_txt(g_memdc, g_fnt_mid, 496, 414, 90, 56, u"Up", c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_mid, 594, 414, 90, 56, u"Down", c_main, 0x25);
+    draw_txt(g_memdc, g_fnt_mid, 692, 414, 88, 56, u"Close", 0x00FFFFFFu, 0x25);
 
     F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, 0, 0, SCR_W, SCR_H, g_memdc, 0, 0, 0x00CC0020u);
 }
 
 static int wnd_proc(H h, U msg, U wp, int lp) {
-    (void)wp;
     switch (msg) {
     case 0x0014: return 1;
+    case KWID_MSG_RELEASE_AUDIO: {
+        H sp = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_SNURK, 0);
+        if (sp) F(iPostMessageW, int(*)(H, U, U, int))(sp, KWID_WM_CLOSE, 0, 0);
+        log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_RECV_RELEASE_AUDIO", 1);
+        return 0;
+    }
+    case KWID_WM_ACTIVATE:
+        log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_WM_ACTIVATE", wp & 0xFFFFu);
+        return 0;
     case 0x000F: {
         PAINTSTRUCT ps; H dc = F(iBeginPaint, H(*)(H, PAINTSTRUCT *))(h, &ps);
         paint_all(dc); F(iEndPaint, int(*)(H, PAINTSTRUCT *))(h, &ps); return 0;
     }
     case 0x0201: {
         int x = lp & 0xFFFF, y = (lp >> 16) & 0xFFFF;
-        if (y >= 24 && y < 68) {
-            if (x >= 32 && x < 148) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0; }
-            if (x >= 650 && x < 766) { rescan_videos(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
+        if (y >= 12 && y < 80) {
+            if (x >= 20 && x < 152) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0; }
+            if (x >= 648 && x < 780) { rescan_videos(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
         }
-        if (y >= 424 && y < 464) {
-            if (x >= 502 && x < 588) { if (g_scroll >= ROWS_PER_PAGE) g_scroll -= ROWS_PER_PAGE; else g_scroll = 0; }
-            else if (x >= 598 && x < 684) { if (g_scroll + ROWS_PER_PAGE < g_cnt) g_scroll += ROWS_PER_PAGE; }
-            else if (x >= 694 && x < 776) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0; }
+        if (y >= 414 && y < 474) {
+            if (x >= 496 && x < 588) { if (g_scroll >= ROWS_PER_PAGE) g_scroll -= ROWS_PER_PAGE; else g_scroll = 0; }
+            else if (x >= 594 && x < 686) { if (g_scroll + ROWS_PER_PAGE < g_cnt) g_scroll += ROWS_PER_PAGE; }
+            else if (x >= 692 && x < 780) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0; }
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0;
         }
-        if (y >= 100 && y < 100 + ROWS_PER_PAGE * 50 && x >= 40 && x < 760) {
-            int row = (y - 100) / 50;
+        if (y >= ROW_Y0 && y < ROW_Y0 + ROWS_PER_PAGE * ROW_STEP && x >= 32 && x < 768) {
+            int row = (y - ROW_Y0) / ROW_STEP;
             int idx = g_scroll + row;
             if (idx >= 0 && idx < g_cnt) {
                 launch_video(idx);
@@ -357,7 +460,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         return 0;
     }
     case 0x0113: {
-        H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"RVC WND", 0);
+        H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (on && !g_hidden_rvc) { F(iShowWindow, int(*)(H, int))(h, 0); g_hidden_rvc = 1; }
         else if (!on && g_hidden_rvc) {
@@ -367,7 +470,10 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         }
         return 0;
     }
-    case 0x0002: F(iPostQuitMessage, void(*)(int))(0); return 0;
+    case KWID_WM_CLOSE:
+        g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0;
+    case KWID_WM_DESTROY:
+        F(iPostQuitMessage, void(*)(int))(0); return 0;
     }
     return F(iDefWindowProcW, int(*)(H, U, U, int))(h, msg, wp, lp);
 }
@@ -376,6 +482,16 @@ __attribute__((section(".text.entry")))
 int entry(H inst, H prev, const wchar_t *cmd, int show) {
     (void)prev; (void)cmd; (void)show;
     memset(__bss_start, 0, (U)(__bss_end - __bss_start));
+
+    /* Single-instance guard: bring existing VIDEO.EXE window forward instead of duplicating */
+    H existing = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_VIDEO, 0);
+    if (existing) {
+        F(iShowWindow, int(*)(H, int))(existing, 5);
+        F(iSetForegroundWindow, int(*)(H))(existing);
+        return 0;
+    }
+
+    probe_dshow();
     load_theme_and_bg();
     rescan_videos();
 
@@ -395,10 +511,10 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_fnt_tiny = make_font(11, 600);
 
     WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
-    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = u"KwidVideoV1";
+    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = KWID_CLS_VIDEO;
     F(iRegisterClassW, int(*)(const WNDCLASSW *))(&wc);
     g_hwnd = F(iCreateWindowExW, H(*)(U, const wchar_t *, const wchar_t *, U, int, int, int, int, H, H, H, void *))(
-        0, u"KwidVideoV1", u"KWID Videos", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
+        0, KWID_CLS_VIDEO, u"KWID Videos", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
     );
     if (!g_hwnd) return 3;
     F(iShowWindow, int(*)(H, int))(g_hwnd, 5);

@@ -1,7 +1,8 @@
-# kwid-wince-mod (v8.0)
+# kwid-wince-mod (v9.0)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
+> **Hardware verified via `PROBE_LOG.TXT`:** **MIPS32 LE** (`Au1320`, 1-core, ~500 MHz), **233 MB RAM** (~203 MB free), WinCE 6.0, `800×480` 4-wire single-touch resistive screen.
 > **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~42 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
 
 ## Download Ready-to-Use USB Pack
@@ -10,7 +11,23 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 > **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract `kwid-usb-pack.zip` directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
 > - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy the suite safely into `\Storage Card4\KWID\`.
-> - To return to stock MediaNav (or completely uninstall `\Storage Card4\KWID\`), run **`STOCK.EXE`**.
+> - To return to stock MediaNav (or completely uninstall `\Storage Card4\KWID\`), use **`Back to Stock`** in All Apps or run **`STOCK.EXE`**.
+
+## What's New in v9.0 (Phases 3, 1, 2 & 5)
+
+- **Phase 3 — Single Audio-Session Lifecycle & Recovery (`KWIDHOME.EXE`, `PLAYER.EXE`, `VIDEO.EXE`, `AUDIOTST.EXE`, `STOCK.EXE`):**
+  - Added shared [`apps/common/audio_session.h`](apps/common/audio_session.h) with single-instance guards and `WM_APP+1` (`0x8001`) release handoff so two apps never fight over `DEV 0` (`wavedev2_i2s.dll`).
+  - `PLAYER.EXE` releases `waveOut` cleanly on `WM_ACTIVATE` (inactive) / `WM_CLOSE` / `WM_ENDSESSION` / `WM_DESTROY`, reacquires + restores volume on resume, and **auto-recovers from dead/stalled devices** (checks every `waveOutWrite` `MMRESULT` + 2.5 s `WHDR_DONE` watchdog).
+  - Timestamped, 128 KB-capped diagnostics written to `\MD\AUDIO_LOG.TXT`; `AUDIOTST.EXE` dumps pre-set `waveOutGetVolume`, `mixerGetNumDevs`, and all shell/player windows.
+- **Phase 1 — Video Browser v2.0 + DirectShow Hardware Probe (`VIDEO.EXE`, `PROBE.EXE`, `docs/VIDEO_PROFILE.md`):**
+  - Enlarged all touch targets to **`>= 56 px`** height, enforced clean audio handoff to `SnurkPlayer.exe`, added read-only `quartz.dll` (DirectShow) detection logged to `\MD\VIDEO_LOG.TXT`.
+  - Extended **`PROBE.EXE`** (read-only) to inspect `quartz.dll`, `ddraw.dll`, `ole32.dll`, `msacm32.dll`, WMV/MPEG-4 codec DLLs, and `wavedev2_i2s*` DLLs.
+- **Phase 2 — Smooth Audio-Clock Seek Bar + Worker Thread + Visualizer Fix (`PLAYER.EXE` v4.0):**
+  - Moved USB `ReadFile` + Helix `MP3Decode` + `waveOutWrite` onto a dedicated background thread (`CreateThread` + `CRITICAL_SECTION`) — UI stays instant.
+  - Seek bar uses `waveOutGetPosition` (`TIME_BYTES`) at `0..1000` precision + smooth interpolation, **dirty-rect double-buffered repaints ONLY** (no full-screen loop!). Dragging previews cleanly with zero `waveOutReset` storm.
+  - Fixed post-seek visualizer freeze: flushes PCM ring buffer + peak decay + generation counter **and** resets Helix decoder pool cleanly on every seek (added frosted **`-10s`** / **`+10s`** buttons).
+- **Phase 5 — `Back to Stock` Tile (`KWIDHOME.EXE`):**
+  - Replaced the **`Desktop / WinCE`** tile in All Apps with a glossy indigo **`Back to Stock / MediaNav UI`** tile that releases all KWID audio apps first and cleanly restores Renault's `AppMain.exe`.
 
 ## What's New in v8.0
 
@@ -69,20 +86,20 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `KWIDHOME.EXE` | 22,016 B | `1a7cd3a580175d7d08df3ffcb1a397a21b145474e754763415d7297e4284d3c5` |
-| `PLAYER.EXE` | 85,504 B | `6db9b360b8a03e3bdf6f0334ec9ddfe6f4398211e8e0cf0bb5e48933889c8797` |
-| `VIDEO.EXE` | 15,360 B | `115f9bf470ae9e8a9d558c186315142c53daf8dbb2796e9444930eb662977331` |
+| `KWIDHOME.EXE` | 24,064 B | `eaa2ec7b44827ed30fe1a105e363523e2b8cbccb8acd6a472f6962ccf61754a6` |
+| `PLAYER.EXE` | 98,304 B | `d19058d6c03e2d642d6ce416ded55d20c3d7e3cd68779ba2b27da737230c4aa3` |
+| `VIDEO.EXE` | 17,920 B | `8ebec58770efeac2b7d838defe9c2a2c62f177febc148de377a68c6672f98f09` |
 | `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
 | `MAP.EXE` | 60,416 B | `3f0c9da0cccbfc754d354dbeb5d3f5c50de578ffd07eeb6888d8ed7c0d23b8b3` |
 | `INSTALL.EXE` | 17,408 B | `1df6be8f1e50f28b13ee87c954f62730aabd219de6b5437db0cc745551071cbe` |
-| `STOCK.EXE` | 10,752 B | `d79be97889babb8eac0814eb295ca2ed7a8b20b5e01c934c8913a08fde448b6a` |
-| `AUDIOTST.EXE` | 15,360 B | `30797369f58163dfe0e1a38b4a47367a1cd91ecb535c9af304f7d57204e995c1` |
+| `STOCK.EXE` | 9,216 B | `ca27480431629c13a40e25b0ae7c6ce586a474a4e4096a6a5b849caee510a78f` |
+| `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
-| `PROBE.EXE` | 8,192 B | `79062249ee7498c7cde3ffabc1aaec72a482ae8bf516b124ac1d7212d1c5f4e5` |
+| `PROBE.EXE` | 9,728 B | `e39723cadea6e1cb868d8e2e0a3bb3c1720365f81bd2f7140b720cd08e5c36a0` |
 | `KWID/MAP/tiles.pak` | 20,347,728 B | `99c3a1bd1588bea2da9edae490ec8ed084a0b6d6d08c918dfb771312498c8e78` |
 | `KWID/MAP/roads.pak` | 18,044 B | `2562c0f00792e4d75c5c436e9d8f7d380191deaa682539a4ffaa63af932acf0c` |
 | `KWID/MAP/places.txt` | 995 B | `ec1703fba8baa94696e6c8db93fcb799c81ae715c94db388ac26cacbecbeaff9` |
-| `kwid-usb-pack.zip` | 10,350,346 B | `34077c154d38fb0ac7a0c570d33eef1c91bbe301ebdbc43de41b719a10134bdf` |
+| `kwid-usb-pack.zip` | 10,355,503 B | `50812c6ddcc40173c5ae6ae2af622cb3ec56c7d0974f89b58bcb063a00ace114` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.

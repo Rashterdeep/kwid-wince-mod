@@ -33,7 +33,7 @@ enum {
     iwaveOutGetNumDevs, iwaveOutGetDevCapsW, iwaveOutOpen, iwaveOutClose,
     iwaveOutPrepareHeader, iwaveOutUnprepareHeader, iwaveOutWrite,
     iwaveOutReset, iwaveOutSetVolume, iwaveOutGetVolume, imixerGetNumDevs,
-    imessageBeep,
+    imessageBeep, iGetTickCount,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -166,6 +166,10 @@ static void play_on_dev(U dev_id, const wchar_t *lbl) {
         fmt_u_w(g_status + wlen(g_status), rc);
         return;
     }
+    U vpre = 0;
+    U gvrc = F(iwaveOutGetVolume, U(*)(H, U *))(g_hwo, &vpre);
+    log_kv("tick_ms", F(iGetTickCount, U(*)(void))(), 0);
+    log_kv("pre_getVol_rc", gvrc, 0); log_kv("pre_getVol", vpre, 1);
     U vrc = F(iwaveOutSetVolume, U(*)(H, U))(g_hwo, 0xFFFFFFFFu);
     U vget = 0; F(iwaveOutGetVolume, U(*)(H, U *))(g_hwo, &vget);
     log_kv("setVol_rc", vrc, 0); log_kv("getVol", vget, 1);
@@ -192,6 +196,12 @@ static void play_on_dev(U dev_id, const wchar_t *lbl) {
     wcpy(g_status + p, u" (Playing 1s 440Hz beep!)", 96 - p);
 }
 
+static void log_win(const char *label, const wchar_t *cls) {
+    H w = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(cls, 0);
+    int vis = w ? F(iIsWindowVisible, int(*)(H))(w) : 0;
+    log_str(label); log_str(w ? (vis ? "=PRESENT_VIS\r\n" : "=PRESENT_HIDDEN\r\n") : "=ABSENT\r\n");
+}
+
 static void probe_devs(void) {
     /* Truncate log fresh */
     H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\MD\\AUDIO_DEV.TXT", 0x40000000u, 0, 0, 2, 0x80, 0);
@@ -199,9 +209,17 @@ static void probe_devs(void) {
 
     g_num_devs = F(iwaveOutGetNumDevs, U(*)(void))();
     g_mixer_devs = F(imixerGetNumDevs, U(*)(void))();
+    log_str("=== AUDIOTST STATE DUMP ===\r\n");
+    log_kv("tick_ms", F(iGetTickCount, U(*)(void))(), 0);
     log_kv("waveOutGetNumDevs", g_num_devs, 0);
     log_kv("mixerGetNumDevs", g_mixer_devs, 0);
-    log_kv("AppMain_ULC_running", F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"ULC LAUNCHER", 0) ? 1u : 0u, 0);
+    log_win("win_ULC_LAUNCHER", u"ULC LAUNCHER");
+    log_win("win_MGRMCM", u"MGRMCM");
+    log_win("win_Desktop", u"DesktopExplorerWindow");
+    log_win("win_KwidHome", u"KwidHomeV5");
+    log_win("win_KwidPlayer", u"KwidPlayerV3");
+    log_win("win_KwidVideo", u"KwidVideoV1");
+    log_win("win_SnurkPlayer", u"SnurkPlayer");
 
     for (U i = 0; i < g_num_devs && i < 4; i++) {
         WAVEOUTCAPSW caps; memset(&caps, 0, sizeof(caps));
@@ -210,10 +228,25 @@ static void probe_devs(void) {
         log_kv("caps_rc", rc, 0);
         log_wstr("szPname", caps.szPname);
         log_kv("dwFormats", caps.dwFormats, 1);
+        log_kv("wChannels", caps.wChannels, 0);
         log_kv("dwSupport", caps.dwSupport, 1);
         wcpy(g_dev_name[i], caps.szPname[0] ? caps.szPname : u"(unnamed)", 40);
         g_dev_fmt[i] = caps.dwFormats;
         g_dev_sup[i] = caps.dwSupport;
+        /* Read current device volume without mutating it first */
+        WAVEFORMATEX wfx; memset(&wfx, 0, sizeof(wfx));
+        wfx.wFormatTag = 1; wfx.nChannels = 2; wfx.nSamplesPerSec = (i == 0) ? 48000u : 8000u;
+        if (i == 1) wfx.nChannels = 1;
+        wfx.wBitsPerSample = 16; wfx.nBlockAlign = (u16)(wfx.nChannels * 2); wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+        H th = 0;
+        U orc = F(iwaveOutOpen, U(*)(H *, U, const WAVEFORMATEX *, U, U, U))(&th, i, &wfx, 0, 0, 0);
+        log_kv("probe_open_rc", orc, 0);
+        if (orc == 0 && th) {
+            U vol = 0; U vrc = F(iwaveOutGetVolume, U(*)(H, U *))(th, &vol);
+            log_kv("probe_getVol_rc", vrc, 0);
+            log_kv("probe_curVol", vol, 1);
+            F(iwaveOutClose, U(*)(H))(th);
+        }
     }
 }
 

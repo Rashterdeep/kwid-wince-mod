@@ -22,6 +22,7 @@ typedef unsigned short u16;
 typedef unsigned char u8;
 #else
 #include "libhelix-mp3/mp3dec.h"
+#include "../common/audio_session.h"
 
 typedef unsigned short wchar_t;
 typedef unsigned int U;
@@ -86,6 +87,17 @@ enum {
     iwaveOutReset,
     iwaveOutSetVolume,
     iwaveOutGetNumDevs,
+    iwaveOutGetVolume,
+    iwaveOutGetPosition,
+    imixerGetNumDevs,
+    iCreateThread,
+    iWaitForSingleObject,
+    iInitializeCriticalSection,
+    iEnterCriticalSection,
+    iLeaveCriticalSection,
+    iDeleteCriticalSection,
+    iSetForegroundWindow,
+    iPostMessageW,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -171,16 +183,25 @@ typedef struct {
     void *lpNext;
     U reserved;
 } WAVEHDR;
+typedef struct {
+    U wType;
+    U u0, u1;
+} MMTIME;
+typedef struct {
+    U opaque[8]; /* Safe oversized storage for WinCE 6 CRITICAL_SECTION (20 B) */
+} CRITSEC;
 #endif /* !HOST_PREVIEW */
 
 #define SCR_W 800
 #define SCR_H 480
 #define NUM_BARS 18
+#define VIZ_RING_SZ 1024
 
 static u16 g_bg[SCR_W * SCR_H];
 static u16 g_fb[SCR_W * SCR_H];
 static int g_playing = 0;
-static int g_prog_pct = 0;
+static int g_prog_x1000 = 0; /* 0..1000 tenths-of-percent for silky sub-pixel seek rail */
+static int g_drag_x1000 = 0;
 static int g_vol_pct = 85;
 static int g_shuffle = 0;
 static int g_show_list = 0;
@@ -188,6 +209,7 @@ static int g_light = 0;
 static int g_list_scroll = 0;
 static int g_bars[NUM_BARS];
 static int g_bar_tgt[NUM_BARS];
+static int g_bar_peak[NUM_BARS];
 
 static u16 rgb565(int r, int g, int b) {
     if (r < 0) r = 0; else if (r > 255) r = 255;
@@ -294,6 +316,47 @@ static void fill_fallback_bg(void) {
             );
 }
 
+static void copy_bg_rect(int x, int y, int w, int h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > SCR_W) w = SCR_W - x;
+    if (y + h > SCR_H) h = SCR_H - y;
+    for (int j = y; j < y + h; j++) {
+        memcpy(g_fb + j * SCR_W + x, g_bg + j * SCR_W + x, (U)(w * 2));
+    }
+}
+
+static void draw_viz_bars(void) {
+    for (int i = 0; i < NUM_BARS; i++) {
+        int bh = g_bars[i];
+        if (bh < 6) bh = 6;
+        if (bh > 52) bh = 52;
+        int bx = 258 + i * 26;
+        int by = 284 - bh;
+        int t = (i * 255) / (NUM_BARS - 1);
+        int br = g_light ? (37 + (t * 62) / 255) : (56 + (t * 72) / 255);
+        int bg = g_light ? (99 + (t * 2) / 255) : (189 - (t * 82) / 255);
+        int bb = g_light ? (235 - (t * 10) / 255) : 248;
+        draw_rr(bx, by, 14, bh, 5, br, bg, bb, g_playing ? 225 : 95);
+        /* Crisp peak-decay cap hovering 2px above the bar */
+        int pk = g_bar_peak[i];
+        if (g_playing && pk > bh + 3 && pk <= 56) {
+            draw_rr(bx, 284 - pk, 14, 2, 1, 255, 255, 255, 210);
+        }
+    }
+}
+
+static void draw_seek_bar_gfx(int x1000) {
+    int bar_x = 62, bar_y = 322, bar_w = 676;
+    if (x1000 < 0) x1000 = 0;
+    if (x1000 > 1000) x1000 = 1000;
+    int fill_w = (bar_w * x1000) / 1000;
+    draw_rr(bar_x, bar_y, bar_w, 6, 3, g_light ? 148 : 255, g_light ? 163 : 255, g_light ? 184 : 255, g_light ? 95 : 58);
+    if (fill_w > 0) draw_rr(bar_x, bar_y, fill_w, 6, 3, 56, 189, 248, 255);
+    fill_circle(bar_x + fill_w, bar_y + 3, 12, 56, 189, 248, 75);
+    fill_circle(bar_x + fill_w, bar_y + 3, 7, 255, 255, 255, 255);
+}
+
 static void compose_player(void) {
     memcpy(g_fb, g_bg, SCR_W * SCR_H * 2);
     /* Crisp top-bar VIDEOS pill button (launches VIDEO.EXE / SnurkPlayer) */
@@ -312,35 +375,19 @@ static void compose_player(void) {
         draw_rr(698, 208, 46, 78, 12, row_r, row_g, row_b, 220);
         draw_tri(711, 240, 731, 240, 721, 256, g_light ? 30 : 230, g_light ? 41 : 238, g_light ? 59 : 250, 240);
     } else {
-        /* 1. Lush rounded gradient 18-bar equalizer on right side of frosted glass stage */
-        for (int i = 0; i < NUM_BARS; i++) {
-            int bh = g_bars[i];
-            if (bh < 6) bh = 6;
-            if (bh > 52) bh = 52;
-            int bx = 258 + i * 26;
-            int by = 284 - bh;
-            int t = (i * 255) / (NUM_BARS - 1);
-            int br = g_light ? (37 + (t * 62) / 255) : (56 + (t * 72) / 255);
-            int bg = g_light ? (99 + (t * 2) / 255) : (189 - (t * 82) / 255);
-            int bb = g_light ? (235 - (t * 10) / 255) : 248;
-            draw_rr(bx, by, 14, bh, 5, br, bg, bb, g_playing ? 225 : 95);
-        }
+        draw_viz_bars();
+        draw_seek_bar_gfx(g_prog_x1000);
 
-        /* 2. Sleek full-width seek/progress rail (y=320, generous hit zone!) */
-        int bar_x = 62, bar_y = 322, bar_w = 676;
-        int fill_w = (bar_w * g_prog_pct) / 100;
-        if (fill_w < 0) fill_w = 0; else if (fill_w > bar_w) fill_w = bar_w;
-        draw_rr(bar_x, bar_y, bar_w, 6, 3, g_light ? 148 : 255, g_light ? 163 : 255, g_light ? 184 : 255, g_light ? 95 : 58);
-        if (fill_w > 0) draw_rr(bar_x, bar_y, fill_w, 6, 3, 56, 189, 248, 255);
-        fill_circle(bar_x + fill_w, bar_y + 3, 12, 56, 189, 248, 75);
-        fill_circle(bar_x + fill_w, bar_y + 3, 7, 255, 255, 255, 255);
-
-        /* 3. Shuffle active pill highlight (subtle, no wireframe border!) */
+        /* Shuffle active pill highlight (subtle, no wireframe border!) */
         if (g_shuffle) {
             draw_rr(62, 356, 112, 40, 20, 56, 189, 248, 95);
         }
+        /* Subtle frosted -10s / +10s seek pills flanking Prev/Next */
+        int pr = g_light ? 255 : 255, pg = g_light ? 255 : 255, pb = g_light ? 255 : 255, pa = g_light ? 145 : 32;
+        draw_rr(198, 356, 70, 40, 20, pr, pg, pb, pa);
+        draw_rr(522, 356, 52, 40, 20, pr, pg, pb, pa);
 
-        /* 4. Crisp Play / Pause glyph right over the glossy gradient hero circle (cx=400, cy=376) */
+        /* Crisp Play / Pause glyph right over the glossy gradient hero circle (cx=400, cy=376) */
         if (g_playing) {
             fill_rect(390, 362, 7, 28, 255, 255, 255, 255);
             fill_rect(403, 362, 7, 28, 255, 255, 255, 255);
@@ -352,10 +399,10 @@ static void compose_player(void) {
 
 #ifdef HOST_PREVIEW
 int main(int argc, char **argv) {
-    FILE *bg = fopen("dist/KWID/player_bg.raw", "rb");
+    FILE *bg = fopen("dist/KWID/player_dark.raw", "rb");
     if (bg) { if (fread(g_bg, 1, SCR_W * SCR_H * 2, bg)) {} fclose(bg); }
-    g_playing = 1; g_prog_pct = 42;
-    for (int i = 0; i < NUM_BARS; i++) g_bars[i] = 18 + ((i * 29) % 58);
+    g_playing = 1; g_prog_x1000 = 420;
+    for (int i = 0; i < NUM_BARS; i++) { g_bars[i] = 18 + ((i * 29) % 34); g_bar_peak[i] = g_bars[i] + 5; }
     compose_player();
     const char *out = argc > 1 ? argv[1] : "/tmp/player.ppm";
     FILE *f = fopen(out, "wb");
@@ -384,6 +431,12 @@ static u16 *g_dib;
 static H g_fnt_title, g_fnt_artist, g_fnt_sub, g_fnt_bar, g_fnt_tiny;
 static int g_hidden_rvc, g_running = 1, g_seeking = 0;
 
+/* Worker decode thread & sync */
+static CRITSEC g_cs;
+static H g_worker_h = 0;
+static volatile int g_worker_run = 0;
+static int g_cs_init = 0;
+
 static wchar_t g_tracks[MAX_TRACKS][64];
 static wchar_t g_track_paths[MAX_TRACKS][160];
 static u8 g_track_is_mp3[MAX_TRACKS];
@@ -397,9 +450,28 @@ static U g_byte_rate = 0, g_samples_rate = 44100;
 static int g_chans = 2, g_cur_is_mp3 = 0, g_mp3_bitrate = 128000;
 static int g_audio_paused = 0;
 
+/* Audio-clock & dead-device recovery state */
+static U g_seek_base_bytes = 0;   /* Track file offset at last waveOutReset/open */
+static U g_last_pos_bytes = 0;    /* Last computed playback byte offset */
+static U g_last_pos_tick = 0;     /* Tick when g_last_pos_bytes was sampled */
+static U g_last_done_tick = 0;    /* Watchdog: last time a buffer finished or submitted */
+static U g_last_hw_cb = 0;        /* Last waveOutGetPosition byte count */
+static int g_write_err_cnt = 0;
+static int g_recover_tries = 0;
+static int g_resume_on_activate = 0;
+static U g_resume_byte_pos = 0;
+static int g_track_ended = 0;
+static int g_need_full_paint = 0;
+
 static WAVEHDR g_wh[OUT_BUFS] __attribute__((aligned(32)));
 static short g_pcm[OUT_BUFS][OUT_BUF_SZ / 2] __attribute__((aligned(32)));
 static u8 g_hdr_prep[OUT_BUFS];
+
+/* Dedicated visualizer PCM ring buffer (flushed cleanly on every seek via g_viz_gen!) */
+static short g_viz_ring[VIZ_RING_SZ];
+static volatile U g_viz_wpos = 0;
+static volatile U g_viz_gen = 1;
+static U g_viz_seen_gen = 0;
 
 /* Helix MP3 stream state */
 static HMP3Decoder g_mp3 = 0;
@@ -447,6 +519,13 @@ static void fmt_u_ascii(char *o, U v) {
     o[j] = 0;
 }
 
+static void fmt_x_ascii(char *o, U v) {
+    static const char hx[] = "0123456789ABCDEF";
+    o[0] = '0'; o[1] = 'x';
+    for (int i = 0; i < 8; i++) o[2 + i] = hx[(v >> (28 - i * 4)) & 0xF];
+    o[10] = 0;
+}
+
 static void fmt_u_w(wchar_t *o, U v) {
     wchar_t t[12]; int i = 0, j = 0;
     if (!v) { o[0] = '0'; o[1] = 0; return; }
@@ -455,20 +534,42 @@ static void fmt_u_w(wchar_t *o, U v) {
     o[j] = 0;
 }
 
-static void log_audio(const char *msg, U code) {
+static void log_audio_ex(const char *msg, U code, int hex) {
     H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(
-        u"\\MD\\AUDIO_LOG.TXT", 0x40000000u, 0, 0, 4 /* OPEN_ALWAYS */, 0x80, 0
+        KWID_AUDIO_LOG_PATH, 0x40000000u, 0, 0, 4 /* OPEN_ALWAYS */, 0x80, 0
     );
     if (f == (H)-1) return;
-    F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 2 /* FILE_END */);
-    U w = 0, l = 0; while (msg[l]) l++;
-    F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, msg, l, &w, 0);
-    char n[16]; fmt_u_ascii(n, code);
-    U nl = 0; while (n[nl]) nl++;
-    F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, " code=", 6, &w, 0);
-    F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, n, nl, &w, 0);
-    F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, "\r\n", 2, &w, 0);
+    U sz = F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 2 /* FILE_END */);
+    if (sz > KWID_LOG_MAX_BYTES) {
+        /* Cap log size on USB stick */
+        F(iCloseHandle, int(*)(H))(f);
+        f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(
+            KWID_AUDIO_LOG_PATH, 0x40000000u, 0, 0, 2 /* CREATE_ALWAYS */, 0x80, 0
+        );
+        if (f == (H)-1) return;
+    }
+    char line[160]; int p = 0;
+    char ts[12]; fmt_u_ascii(ts, F(iGetTickCount, U(*)(void))());
+    line[p++] = '[';
+    for (int i = 0; ts[i] && p < 120; i++) line[p++] = ts[i];
+    line[p++] = ']'; line[p++] = ' ';
+    for (int i = 0; msg[i] && p < 128; i++) line[p++] = msg[i];
+    line[p++] = '=';
+    char n[16]; if (hex) fmt_x_ascii(n, code); else fmt_u_ascii(n, code);
+    for (int i = 0; n[i] && p < 156; i++) line[p++] = n[i];
+    line[p++] = '\r'; line[p++] = '\n';
+    U w = 0;
+    F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, line, (U)p, &w, 0);
     F(iCloseHandle, int(*)(H))(f);
+}
+
+static void log_audio(const char *msg, U code) { log_audio_ex(msg, code, 0); }
+
+static void lock_audio(void) {
+    if (g_cs_init) F(iEnterCriticalSection, void(*)(CRITSEC *))(&g_cs);
+}
+static void unlock_audio(void) {
+    if (g_cs_init) F(iLeaveCriticalSection, void(*)(CRITSEC *))(&g_cs);
 }
 
 static void save_now_playing(void) {
@@ -537,33 +638,60 @@ static void scan_dir_rec(const wchar_t *dir, int depth) {
     F(iFindClose, int(*)(H))(fh);
 }
 
-static void apply_volume(void) {
+static void apply_volume_locked(void) {
     if (!g_hwo) return;
     U v = (U)((g_vol_pct * 65535) / 100);
     if (v > 65535u) v = 65535u;
-    F(iwaveOutSetVolume, U(*)(H, U))(g_hwo, (v << 16) | v);
+    U rc = F(iwaveOutSetVolume, U(*)(H, U))(g_hwo, (v << 16) | v);
+    if (rc != 0) log_audio("waveOutSetVolume err", rc);
 }
 
-static void update_viz_from_pcm(const short *pcm, int samples) {
-    if (samples < NUM_BARS) return;
-    int step = samples / NUM_BARS;
-    if (step < 1) step = 1;
+static void apply_volume(void) {
+    lock_audio();
+    apply_volume_locked();
+    unlock_audio();
+}
+
+/* Flush visualizer ring buffer + peak decay on every seek so stale samples never freeze bars */
+static void reset_viz_locked(void) {
+    g_viz_gen++;
+    g_viz_wpos = 0;
+    memset(g_viz_ring, 0, sizeof(g_viz_ring));
     for (int b = 0; b < NUM_BARS; b++) {
-        int acc = 0, off = b * step;
-        for (int k = 0; k < step && k < 24; k++) {
+        g_bar_tgt[b] = 8;
+        g_bar_peak[b] = 8;
+        g_bars[b] = 6;
+    }
+}
+
+/* Push fresh decoded PCM into the ring buffer (worker thread, lock held) */
+static void push_viz_pcm_locked(const short *pcm, int samples) {
+    if (samples <= 0) return;
+    int step = samples / 64;
+    if (step < 1) step = 1;
+    for (int i = 0; i < samples; i += step) {
+        g_viz_ring[g_viz_wpos & (VIZ_RING_SZ - 1)] = pcm[i];
+        g_viz_wpos++;
+    }
+    /* Compute immediate bar targets from the fresh chunk so bars snap back fast after seek! */
+    int bstep = samples / NUM_BARS;
+    if (bstep < 1) bstep = 1;
+    for (int b = 0; b < NUM_BARS; b++) {
+        int acc = 0, off = b * bstep;
+        int cnt = bstep < 24 ? bstep : 24;
+        for (int k = 0; k < cnt && (off + k) < samples; k++) {
             int s = pcm[off + k];
             if (s < 0) s = -s;
             acc += s;
         }
-        int cnt = step < 24 ? step : 24;
-        int avg = acc / cnt; /* 0..32768 */
-        int h = 8 + (avg * 92) / 14000;
-        if (h > 82) h = 82;
+        int avg = acc / cnt;
+        int h = 8 + (avg * 68) / 14000;
+        if (h > 52) h = 52;
         if (h > g_bar_tgt[b]) g_bar_tgt[b] = h;
     }
 }
 
-static void audio_stop(void) {
+static void release_waveout_locked(const char *reason) {
     if (g_hwo) {
         F(iwaveOutReset, U(*)(H))(g_hwo);
         for (int i = 0; i < OUT_BUFS; i++) {
@@ -572,9 +700,14 @@ static void audio_stop(void) {
                 g_hdr_prep[i] = 0;
             }
         }
-        F(iwaveOutClose, U(*)(H))(g_hwo);
+        U crc = F(iwaveOutClose, U(*)(H))(g_hwo);
         g_hwo = 0;
+        log_audio(reason, crc);
     }
+}
+
+static void audio_stop_locked(void) {
+    release_waveout_locked("waveOutClose stop");
     if (g_file != (H)-1) {
         F(iCloseHandle, int(*)(H))(g_file);
         g_file = (H)-1;
@@ -584,9 +717,23 @@ static void audio_stop(void) {
     g_audio_paused = 0;
     g_data_pos = 0;
     g_data_len = 0;
-    g_prog_pct = 0;
+    g_seek_base_bytes = 0;
+    g_last_pos_bytes = 0;
+    g_last_hw_cb = 0;
+    g_prog_x1000 = 0;
     g_mp3_left = 0;
     g_mp3_eof = 0;
+    g_write_err_cnt = 0;
+    g_recover_tries = 0;
+    g_track_ended = 0;
+    reset_viz_locked();
+}
+
+static void audio_stop(void) {
+    lock_audio();
+    g_resume_on_activate = 0;
+    audio_stop_locked();
+    unlock_audio();
 }
 
 static U rd_u32le(const u8 *b) { return (U)b[0] | ((U)b[1] << 8) | ((U)b[2] << 16) | ((U)b[3] << 24); }
@@ -665,7 +812,7 @@ static void refresh_diag_line(void) {
     g_diag_line[p] = 0;
 }
 
-static void submit_buf(int idx, int bytes) {
+static void submit_buf_locked(int idx, int bytes) {
     if (bytes <= 0 || !g_hwo) return;
     int balign = g_chans * 2;
     if (balign > 0) bytes -= (bytes % balign);
@@ -682,6 +829,13 @@ static void submit_buf(int idx, int bytes) {
     if (rc == 0) {
         g_hdr_prep[idx] = 1;
         U wrc = F(iwaveOutWrite, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[idx], sizeof(WAVEHDR));
+        if (wrc != 0) {
+            g_write_err_cnt++;
+            log_audio("waveOutWrite ERR", wrc);
+        } else {
+            g_write_err_cnt = 0;
+            g_last_done_tick = F(iGetTickCount, U(*)(void))();
+        }
         int peak = 0;
         for (int k = 0; k < bytes / 2; k++) {
             int s = g_pcm[idx][k]; if (s < 0) s = -s;
@@ -699,23 +853,19 @@ static void submit_buf(int idx, int bytes) {
                 log_audio("buf0 pcm_peak", (U)peak);
             }
         }
-        update_viz_from_pcm(g_pcm[idx], bytes / 2);
-    } else if (idx == 0) {
+        push_viz_pcm_locked(g_pcm[idx], bytes / 2);
+    } else {
+        g_write_err_cnt++;
+        log_audio("waveOutPrepareHeader ERR", rc);
         refresh_diag_line();
-        if (!g_d_logged_err) {
-            g_d_logged_err = 1;
-            log_audio("buf0 lpData_mod32", ((U)g_pcm[0]) & 31u);
-            log_audio("buf0 bytes", (U)bytes);
-            log_audio("buf0 prepare_rc", rc);
-        }
     }
 }
 
-static void feed_buffer(int idx) {
+static void feed_buffer_locked(int idx) {
     if (!g_hwo || g_file == (H)-1 || !g_playing || g_audio_paused) return;
     if (g_cur_is_mp3) {
         int samps = mp3_decode_into(g_pcm[idx], OUT_BUF_SZ / 2, 0);
-        if (samps > 0) submit_buf(idx, samps * 2);
+        if (samps > 0) submit_buf_locked(idx, samps * 2);
     } else {
         if (g_data_pos >= g_data_len) return;
         U rem = g_data_len - g_data_pos;
@@ -724,23 +874,29 @@ static void feed_buffer(int idx) {
         F(iReadFile, int(*)(H, void *, U, U *, void *))(g_file, g_pcm[idx], rem, &got, 0);
         if (got > 0) {
             g_data_pos += got;
-            submit_buf(idx, (int)got);
+            submit_buf_locked(idx, (int)got);
         }
     }
 }
 
-static int open_waveout(U rate, int chans, int bits) {
+static int open_waveout_locked(U rate, int chans, int bits) {
     U devs = F(iwaveOutGetNumDevs, U(*)(void))();
+    U mdevs = F(imixerGetNumDevs, U(*)(void))();
     g_d_devs = devs;
     g_d_prep = 99;
     g_d_wr = 99;
     g_d_pk = 0;
     g_d_logged_err = 0;
-    g_d_am = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"ULC LAUNCHER", 0) != 0) ? 1u : 0u;
-    log_audio("waveOutGetNumDevs", devs);
-    log_audio("AppMain_ULC_running", g_d_am);
-    log_audio("rate_hz", rate);
-    log_audio("chans", (U)chans);
+    g_d_am = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_ULC_CLS, 0) != 0) ? 1u : 0u;
+    U mcm = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_MCM_CLS, 0) != 0) ? 1u : 0u;
+    U dsk = (F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_DESK_CLS, 0) != 0) ? 1u : 0u;
+    log_audio("OPEN waveOutGetNumDevs", devs);
+    log_audio("OPEN mixerGetNumDevs", mdevs);
+    log_audio("OPEN ULC_LAUNCHER", g_d_am);
+    log_audio("OPEN MGRMCM", mcm);
+    log_audio("OPEN Desktop", dsk);
+    log_audio("OPEN rate_hz", rate);
+    log_audio("OPEN chans", (U)chans);
 
     WAVEFORMATEX wfx;
     memset(&wfx, 0, sizeof(wfx));
@@ -777,15 +933,24 @@ static int open_waveout(U rate, int chans, int bits) {
         fmt_u_w(g_sub_msg + l, rc);
         return 0;
     }
+    U prevol = 0;
+    F(iwaveOutGetVolume, U(*)(H, U *))(g_hwo, &prevol);
+    log_audio_ex("waveOut pre_vol", prevol, 1);
     U vrc = F(iwaveOutSetVolume, U(*)(H, U))(g_hwo, 0xFFFFFFFFu);
     g_d_vol = vrc;
     log_audio("waveOutSetVolume MAX", vrc);
+    apply_volume_locked();
+    U postvol = 0;
+    F(iwaveOutGetVolume, U(*)(H, U *))(g_hwo, &postvol);
+    log_audio_ex("waveOut post_vol", postvol, 1);
+    g_write_err_cnt = 0;
+    g_last_hw_cb = 0;
+    g_last_done_tick = F(iGetTickCount, U(*)(void))();
     refresh_diag_line();
-    apply_volume();
     return 1;
 }
 
-static void skip_id3v2(void) {
+static void skip_id3v2_locked(void) {
     u8 hdr[10]; U got = 0;
     F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, 0, 0, 0);
     F(iReadFile, int(*)(H, void *, U, U *, void *))(g_file, hdr, 10, &got, 0);
@@ -799,13 +964,146 @@ static void skip_id3v2(void) {
     }
     F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, (int)g_data_start, 0, 0);
     g_data_pos = 0;
+    g_seek_base_bytes = 0;
+    g_last_pos_bytes = 0;
     g_data_len = (g_file_sz > g_data_start) ? (g_file_sz - g_data_start) : 0;
 }
 
+static U get_file_bps_locked(void) {
+    if (g_cur_is_mp3) return (g_mp3_bitrate >= 8000) ? (U)(g_mp3_bitrate / 8) : 16000u;
+    return (g_byte_rate > 0) ? g_byte_rate : 176400u;
+}
+
+/* Recompute smooth hardware-clock playback position (call under lock or copy result) */
+static U compute_pos_bytes_locked(void) {
+    if (!g_data_len) return 0;
+    U now = F(iGetTickCount, U(*)(void))();
+    U pos = g_seek_base_bytes;
+    if (g_hwo && g_playing && !g_audio_paused) {
+        MMTIME mmt; memset(&mmt, 0, sizeof(mmt));
+        mmt.wType = 4u; /* TIME_BYTES */
+        U prc = F(iwaveOutGetPosition, U(*)(H, MMTIME *, U))(g_hwo, &mmt, sizeof(mmt));
+        if (prc == 0 && mmt.wType == 4u && g_byte_rate > 0) {
+            U hw_cb = mmt.u0;
+            if (hw_cb != g_last_hw_cb) {
+                g_last_hw_cb = hw_cb;
+                g_last_done_tick = now;
+            }
+            /* Convert hardware PCM bytes played -> compressed/file byte offset */
+            U ms = (hw_cb / 64u) * 1000u / ((g_byte_rate / 64u) + 1u);
+            U file_adv = (ms / 10u) * get_file_bps_locked() / 100u;
+            pos = g_seek_base_bytes + file_adv;
+        } else {
+            /* Smooth tick interpolation fallback if driver doesn't report TIME_BYTES */
+            if (g_last_pos_tick > 0 && now > g_last_pos_tick) {
+                U dt = now - g_last_pos_tick;
+                if (dt < 1000u) pos = g_last_pos_bytes + (dt * get_file_bps_locked()) / 1000u;
+                else pos = g_last_pos_bytes;
+            } else pos = g_last_pos_bytes;
+        }
+    } else {
+        pos = g_last_pos_bytes;
+    }
+    if (pos > g_data_len) pos = g_data_len;
+    g_last_pos_bytes = pos;
+    g_last_pos_tick = now;
+    if (g_data_len > 0) {
+        g_prog_x1000 = (int)((pos / 64u) * 1000u / ((g_data_len / 64u) + 1u));
+        if (g_prog_x1000 > 1000) g_prog_x1000 = 1000;
+    }
+    return pos;
+}
+
+static void seek_to_byte_locked(U target) {
+    if (!g_file || g_file == (H)-1 || !g_data_len) return;
+    if (target >= g_data_len) target = (g_data_len > 1024u) ? (g_data_len - 1024u) : 0;
+    if (!g_cur_is_mp3) target &= ~3u;
+
+    /* Reset visualizer ring & peak-decay FIRST so stale pre-seek samples never freeze bars! */
+    reset_viz_locked();
+
+    if (g_hwo) {
+        F(iwaveOutReset, U(*)(H))(g_hwo);
+        for (int i = 0; i < OUT_BUFS; i++) {
+            if (g_hdr_prep[i]) {
+                F(iwaveOutUnprepareHeader, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[i], sizeof(WAVEHDR));
+                g_hdr_prep[i] = 0;
+            }
+        }
+    }
+    /* Fully reset Helix MP3 bit-reservoir/subband state so post-seek frames decode cleanly */
+    if (g_cur_is_mp3) {
+        helix_pool_reset();
+        g_mp3 = MP3InitDecoder();
+    }
+    F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, (int)(g_data_start + target), 0, 0);
+    g_data_pos = target;
+    g_seek_base_bytes = target;
+    g_last_pos_bytes = target;
+    g_last_hw_cb = 0;
+    g_last_pos_tick = F(iGetTickCount, U(*)(void))();
+    g_last_done_tick = g_last_pos_tick;
+    g_mp3_left = 0;
+    g_mp3_ptr = g_mp3_in;
+    g_mp3_eof = 0;
+    g_track_ended = 0;
+    if (g_data_len > 0) {
+        g_prog_x1000 = (int)((target / 64u) * 1000u / ((g_data_len / 64u) + 1u));
+        if (g_prog_x1000 > 1000) g_prog_x1000 = 1000;
+    }
+    if (g_hwo && g_playing && !g_audio_paused) {
+        feed_buffer_locked(0);
+        feed_buffer_locked(1);
+        feed_buffer_locked(2);
+    }
+}
+
+static void seek_x1000(int x1000) {
+    if (x1000 < 0) x1000 = 0;
+    if (x1000 > 995) x1000 = 995;
+    lock_audio();
+    if (g_data_len > 0) {
+        U target = ((g_data_len / 1000u) * (U)x1000);
+        seek_to_byte_locked(target);
+        log_audio("SEEK_PCT_X1000", (U)x1000);
+    }
+    unlock_audio();
+}
+
+static void seek_sec(int delta_sec) {
+    lock_audio();
+    if (g_data_len > 0) {
+        U cur = compute_pos_bytes_locked();
+        U bps = get_file_bps_locked();
+        U delta = (U)(delta_sec < 0 ? -delta_sec : delta_sec) * bps;
+        U target = 0;
+        if (delta_sec < 0) target = (cur > delta) ? (cur - delta) : 0;
+        else target = (cur + delta < g_data_len) ? (cur + delta) : (g_data_len > bps ? g_data_len - bps : 0);
+        seek_to_byte_locked(target);
+        log_audio(delta_sec < 0 ? "SEEK_BACK_S" : "SEEK_FWD_S", (U)(delta_sec < 0 ? -delta_sec : delta_sec));
+    }
+    unlock_audio();
+}
+
+/* Reacquire waveOut cleanly after deactivation or dead-device stall */
+static int reopen_and_resume_locked(U resume_pos, const char *reason) {
+    log_audio(reason, resume_pos);
+    release_waveout_locked("waveOutClose recover");
+    if (g_file == (H)-1 || !g_data_len) return 0;
+    if (!open_waveout_locked(g_samples_rate, g_chans, 16)) return 0;
+    g_playing = 1;
+    g_audio_paused = 0;
+    seek_to_byte_locked(resume_pos);
+    return 1;
+}
+
 static void start_track(int idx) {
-    audio_stop();
+    lock_audio();
+    g_resume_on_activate = 0;
+    audio_stop_locked();
     if (g_track_cnt == 0) {
         wcpy(g_sub_msg, u"No MP3/WAV files found on USB (\\MD\\)", 96);
+        unlock_audio();
         save_now_playing();
         return;
     }
@@ -818,12 +1116,14 @@ static void start_track(int idx) {
     if (g_file == (H)-1) {
         log_audio("CreateFileW failed", 0);
         wcpy(g_sub_msg, u"Cannot open audio file", 96);
+        unlock_audio();
         return;
     }
     g_file_sz = F(iGetFileSize, U(*)(H, U *))(g_file, 0);
     if (g_file_sz == 0xFFFFFFFFu || g_file_sz < 128) {
-        audio_stop();
+        audio_stop_locked();
         wcpy(g_sub_msg, u"File too small / unreadable", 96);
+        unlock_audio();
         return;
     }
 
@@ -831,11 +1131,12 @@ static void start_track(int idx) {
         helix_pool_reset();
         g_mp3 = MP3InitDecoder();
         if (!g_mp3) {
-            audio_stop();
+            audio_stop_locked();
             wcpy(g_sub_msg, u"MP3 decoder init failed", 96);
+            unlock_audio();
             return;
         }
-        skip_id3v2();
+        skip_id3v2_locked();
         g_mp3_left = 0;
         g_mp3_ptr = g_mp3_in;
         g_mp3_eof = 0;
@@ -844,36 +1145,40 @@ static void start_track(int idx) {
         MP3FrameInfo fi; memset(&fi, 0, sizeof(fi));
         int samps = mp3_decode_into(g_pcm[0], OUT_BUF_SZ / 2, &fi);
         if (samps <= 0 || fi.samprate <= 0 || fi.nChans <= 0) {
-            audio_stop();
+            audio_stop_locked();
             wcpy(g_sub_msg, u"Could not decode MP3 frames", 96);
+            unlock_audio();
             return;
         }
         g_mp3_bitrate = fi.bitrate > 0 ? fi.bitrate : 128000;
-        if (!open_waveout((U)fi.samprate, fi.nChans, 16)) {
-            audio_stop();
+        if (!open_waveout_locked((U)fi.samprate, fi.nChans, 16)) {
+            audio_stop_locked();
+            unlock_audio();
             return;
         }
         g_playing = 1;
         g_audio_paused = 0;
+        g_last_pos_tick = F(iGetTickCount, U(*)(void))();
+        g_last_done_tick = g_last_pos_tick;
         wcpy(g_sub_msg, u"MP3 Playback  -  ", 96);
         int l = wlen(g_sub_msg);
         fmt_u_w(g_sub_msg + l, (U)(g_mp3_bitrate / 1000));
         l = wlen(g_sub_msg);
         wcpy(g_sub_msg + l, u" kbps", 96 - l);
 
-        submit_buf(0, samps * 2);
-        feed_buffer(1);
-        feed_buffer(2);
+        submit_buf_locked(0, samps * 2);
+        feed_buffer_locked(1);
+        feed_buffer_locked(2);
     } else {
         u8 hdr[44]; U got = 0;
         F(iReadFile, int(*)(H, void *, U, U *, void *))(g_file, hdr, 44, &got, 0);
         if (got < 44 || hdr[0] != 'R' || hdr[1] != 'I' || hdr[2] != 'F' || hdr[3] != 'F') {
-            audio_stop(); wcpy(g_sub_msg, u"Invalid WAV header", 96); return;
+            audio_stop_locked(); wcpy(g_sub_msg, u"Invalid WAV header", 96); unlock_audio(); return;
         }
         u16 fmt = rd_u16le(hdr + 20), chans = rd_u16le(hdr + 22), bits = rd_u16le(hdr + 34);
         U rate = rd_u32le(hdr + 24);
         if (fmt != 1 || !rate || !chans) {
-            audio_stop(); wcpy(g_sub_msg, u"WAV must be uncompressed PCM", 96); return;
+            audio_stop_locked(); wcpy(g_sub_msg, u"WAV must be uncompressed PCM", 96); unlock_audio(); return;
         }
         U off = 12; g_data_start = 44; g_data_len = 0;
         F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, (int)off, 0, 0);
@@ -887,60 +1192,62 @@ static void start_track(int idx) {
             off += csz + (csz & 1);
             F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, (int)off, 0, 0);
         }
-        if (!g_data_len) { audio_stop(); wcpy(g_sub_msg, u"WAV missing data chunk", 96); return; }
-        if (!open_waveout(rate, chans, bits)) { audio_stop(); return; }
+        if (!g_data_len) { audio_stop_locked(); wcpy(g_sub_msg, u"WAV missing data chunk", 96); unlock_audio(); return; }
+        if (!open_waveout_locked(rate, chans, bits)) { audio_stop_locked(); unlock_audio(); return; }
         F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, (int)g_data_start, 0, 0);
         g_data_pos = 0;
+        g_seek_base_bytes = 0;
+        g_last_pos_bytes = 0;
         g_playing = 1;
         g_audio_paused = 0;
+        g_last_pos_tick = F(iGetTickCount, U(*)(void))();
+        g_last_done_tick = g_last_pos_tick;
         wcpy(g_sub_msg, u"WAV PCM  -  ", 96);
         int l = wlen(g_sub_msg);
         fmt_u_w(g_sub_msg + l, rate / 1000);
         l = wlen(g_sub_msg);
         wcpy(g_sub_msg + l, u" kHz", 96 - l);
 
-        feed_buffer(0);
-        feed_buffer(1);
-        feed_buffer(2);
+        feed_buffer_locked(0);
+        feed_buffer_locked(1);
+        feed_buffer_locked(2);
     }
+    unlock_audio();
     save_now_playing();
 }
 
-static void seek_pct(int pct) {
-    if (pct < 0) pct = 0;
-    if (pct > 99) pct = 99;
-    g_prog_pct = pct;
-    if (!g_hwo || g_file == (H)-1 || !g_data_len) return;
-    U target = (g_data_len / 100u) * (U)pct;
-    if (!g_cur_is_mp3) target &= ~3u;
-    F(iwaveOutReset, U(*)(H))(g_hwo);
-    for (int i = 0; i < OUT_BUFS; i++) {
-        if (g_hdr_prep[i]) {
-            F(iwaveOutUnprepareHeader, U(*)(H, WAVEHDR *, U))(g_hwo, &g_wh[i], sizeof(WAVEHDR));
-            g_hdr_prep[i] = 0;
-        }
-    }
-    F(iSetFilePointer, U(*)(H, int, int *, U))(g_file, (int)(g_data_start + target), 0, 0);
-    g_data_pos = target;
-    g_mp3_left = 0; g_mp3_ptr = g_mp3_in; g_mp3_eof = 0;
-    if (g_playing && !g_audio_paused) {
-        feed_buffer(0);
-        feed_buffer(1);
-        feed_buffer(2);
-    }
-}
-
 static void toggle_play(void) {
-    if (!g_hwo) { start_track(g_cur_idx); return; }
+    lock_audio();
+    if (!g_hwo) {
+        U resume_pos = g_last_pos_bytes;
+        if (g_file != (H)-1 && g_data_len > 0) {
+            reopen_and_resume_locked(resume_pos, "PLAY reopen_hwo");
+            unlock_audio();
+            save_now_playing();
+            return;
+        }
+        unlock_audio();
+        start_track(g_cur_idx);
+        return;
+    }
     if (!g_audio_paused) {
         F(iwaveOutPause, U(*)(H))(g_hwo);
         g_audio_paused = 1;
         g_playing = 0;
+        log_audio("PAUSED", g_last_pos_bytes);
     } else {
-        F(iwaveOutRestart, U(*)(H))(g_hwo);
-        g_audio_paused = 0;
-        g_playing = 1;
+        U rrc = F(iwaveOutRestart, U(*)(H))(g_hwo);
+        if (rrc != 0) {
+            reopen_and_resume_locked(g_last_pos_bytes, "RESTART_FAILED recover");
+        } else {
+            g_audio_paused = 0;
+            g_playing = 1;
+            g_last_pos_tick = F(iGetTickCount, U(*)(void))();
+            g_last_done_tick = g_last_pos_tick;
+            log_audio("RESUMED", g_last_pos_bytes);
+        }
     }
+    unlock_audio();
     save_now_playing();
 }
 
@@ -956,27 +1263,57 @@ static void next_track(int dir) {
     }
 }
 
-static void pump_audio(void) {
-    if (!g_hwo || !g_playing || g_audio_paused) return;
-    int all_done = 1;
-    for (int i = 0; i < OUT_BUFS; i++) {
-        if (!g_hdr_prep[i] || (g_wh[i].dwFlags & 1 /* WHDR_DONE */)) {
-            int before = g_data_pos;
-            feed_buffer(i);
-            if (g_data_pos > before || (g_hdr_prep[i] && !(g_wh[i].dwFlags & 1)))
-                all_done = 0;
-        } else {
-            all_done = 0;
+/* Dedicated worker thread: ALL USB reads + Helix MP3 decoding + waveOut feeding happen OFF the UI thread! */
+static U audio_worker_proc(void *arg) {
+    (void)arg;
+    while (g_worker_run) {
+        int need_recover = 0;
+        U recover_pos = 0;
+        lock_audio();
+        if (g_hwo && g_playing && !g_audio_paused) {
+            int all_done = 1;
+            for (int i = 0; i < OUT_BUFS; i++) {
+                if (!g_hdr_prep[i] || (g_wh[i].dwFlags & 1u /* WHDR_DONE */)) {
+                    U before = g_data_pos;
+                    if (g_hdr_prep[i] && (g_wh[i].dwFlags & 1u))
+                        g_last_done_tick = F(iGetTickCount, U(*)(void))();
+                    feed_buffer_locked(i);
+                    if (g_data_pos > before || (g_hdr_prep[i] && !(g_wh[i].dwFlags & 1u)))
+                        all_done = 0;
+                } else {
+                    all_done = 0;
+                }
+            }
+            U now = F(iGetTickCount, U(*)(void))();
+            if (g_write_err_cnt >= 2 || (g_last_done_tick > 0 && (now - g_last_done_tick) > 2500u)) {
+                if (g_recover_tries < 3) {
+                    need_recover = 1;
+                    recover_pos = g_last_pos_bytes;
+                    g_recover_tries++;
+                    release_waveout_locked("waveOutClose stall_reset");
+                } else {
+                    log_audio("RECOVER_LIMIT_HIT", (U)g_recover_tries);
+                    g_playing = 0;
+                    g_audio_paused = 1;
+                }
+            } else if (all_done && (g_mp3_eof || g_data_pos >= g_data_len)) {
+                g_track_ended = 1;
+            }
         }
+        unlock_audio();
+
+        if (need_recover) {
+            F(iSleep, void(*)(U))(120);
+            lock_audio();
+            if (g_worker_run && g_file != (H)-1 && g_data_len > 0) {
+                reopen_and_resume_locked(recover_pos, "AUTO_RECOVER_DEV0");
+                g_need_full_paint = 1;
+            }
+            unlock_audio();
+        }
+        F(iSleep, void(*)(U))(20);
     }
-    if (g_data_len) {
-        g_prog_pct = (int)((g_data_pos / 1024u) * 100u / ((g_data_len / 1024u) + 1u));
-        if (g_prog_pct > 100) g_prog_pct = 100;
-    }
-    if (all_done && (g_mp3_eof || g_data_pos >= g_data_len)) {
-        if (g_track_cnt > 1) next_track(1);
-        else audio_stop();
-    }
+    return 0;
 }
 
 static void fmt_mmss(wchar_t *o, U sec) {
@@ -1015,6 +1352,45 @@ static int launch_app(const wchar_t *p1, const wchar_t *p2) {
     }
     if (ok) { if (pi.proc) F(iCloseHandle, int(*)(H))(pi.proc); if (pi.thread) F(iCloseHandle, int(*)(H))(pi.thread); }
     return ok;
+}
+
+static void blit_rect_to_screen(H h, int x, int y, int w, int ht) {
+    H dc = F(iGetDC, H(*)(H))(h);
+    if (dc) {
+        F(iBitBlt, int(*)(H, int, int, int, int, H, int, int, U))(dc, x, y, w, ht, g_memdc, x, y, 0x00CC0020u);
+        F(iReleaseDC, int(*)(H, H))(h, dc);
+    }
+}
+
+/* Fast dirty-rect repaint: ONLY equalizer bars (250,226..740,290) -> ~95% less CPU! */
+static void repaint_viz_region(H h) {
+    if (g_show_list || g_hidden_rvc) return;
+    const int rx = 250, ry = 226, rw = 490, rh = 64;
+    copy_bg_rect(rx, ry, rw, rh);
+    draw_viz_bars();
+    for (int j = ry; j < ry + rh; j++) {
+        memcpy(g_dib + j * SCR_W + rx, g_fb + j * SCR_W + rx, (U)(rw * 2));
+    }
+    blit_rect_to_screen(h, rx, ry, rw, rh);
+}
+
+/* Fast dirty-rect repaint: ONLY seek bar + MM:SS timestamps (50,306..750,352) */
+static void repaint_seek_region(H h, int x1000, U cur_s, U tot_s) {
+    if (g_show_list || g_hidden_rvc) return;
+    const int rx = 50, ry = 306, rw = 700, rh = 46;
+    copy_bg_rect(rx, ry, rw, rh);
+    draw_seek_bar_gfx(x1000);
+    for (int j = ry; j < ry + rh; j++) {
+        memcpy(g_dib + j * SCR_W + rx, g_fb + j * SCR_W + rx, (U)(rw * 2));
+    }
+    F(iSetBkMode, int(*)(H, int))(g_memdc, 1);
+    U c_dim = g_light ? 0x00807060u : 0x0094A3B8u;
+    wchar_t tcur[8], ttot[8];
+    fmt_mmss(tcur, cur_s);
+    fmt_mmss(ttot, tot_s);
+    draw_txt(g_memdc, g_fnt_tiny, 62, 333, 80, 16, tcur, c_dim, 0x24);
+    draw_txt(g_memdc, g_fnt_tiny, 658, 333, 80, 16, ttot, c_dim, 0x26);
+    blit_rect_to_screen(h, rx, ry, rw, rh);
 }
 
 static void paint_all(H dc) {
@@ -1070,20 +1446,12 @@ static void paint_all(H dc) {
             g_track_cnt ? (g_cur_is_mp3 ? u"USB Audio  -  MP3" : u"USB Audio  -  WAV") : u"Add .MP3 or .WAV to USB",
             c_acc, 0x24);
         draw_txt(g_memdc, g_fnt_sub, 258, 210, 474, 20, g_sub_msg, c_sub, 0x24);
-        /* Hide ugly debug telemetry line once audio works cleanly! */
         if (g_track_cnt > 0 && (g_d_open != 0 || g_d_prep != 0 || g_d_wr != 0))
             draw_txt(g_memdc, g_fnt_tiny, 258, 232, 474, 16, g_diag_line, 0x0040A0FFu, 0x24);
 
-        /* Elapsed / total time neatly under the seek rail */
-        U tot_s = 0, cur_s = 0;
-        if (g_cur_is_mp3 && g_mp3_bitrate >= 8) {
-            U bps = (U)(g_mp3_bitrate / 8);
-            tot_s = g_data_len / bps;
-            cur_s = g_data_pos / bps;
-        } else if (g_byte_rate > 0) {
-            tot_s = g_data_len / g_byte_rate;
-            cur_s = g_data_pos / g_byte_rate;
-        }
+        U bps = get_file_bps_locked();
+        U tot_s = bps ? (g_data_len / bps) : 0;
+        U cur_s = bps ? (g_last_pos_bytes / bps) : 0;
         wchar_t tcur[8], ttot[8];
         fmt_mmss(tcur, cur_s);
         fmt_mmss(ttot, tot_s);
@@ -1091,6 +1459,8 @@ static void paint_all(H dc) {
         draw_txt(g_memdc, g_fnt_tiny, 658, 333, 80, 16, ttot, c_dim, 0x26);
 
         draw_txt(g_memdc, g_fnt_tiny, 62, 356, 112, 40, g_shuffle ? u"SHUFFLE ON" : u"SHUFFLE", c_main, 0x25);
+        draw_txt(g_memdc, g_fnt_tiny, 198, 356, 70, 40, u"-10s", c_main, 0x25);
+        draw_txt(g_memdc, g_fnt_tiny, 522, 356, 52, 40, u"+10s", c_main, 0x25);
         draw_txt(g_memdc, g_fnt_sub, 586, 356, 48, 40, u"VOL -", c_acc, 0x25);
         wchar_t vp[10]; fmt_u_w(vp, (U)g_vol_pct); int vl = wlen(vp); vp[vl++] = '%'; vp[vl] = 0;
         draw_txt(g_memdc, g_fnt_tiny, 634, 356, 52, 40, vp, c_main, 0x25);
@@ -1111,6 +1481,35 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     switch (msg) {
     case 0x0014: /* WM_ERASEBKGND */
         return 1;
+    case KWID_MSG_RELEASE_AUDIO:
+        log_audio("RECV_RELEASE_AUDIO", 1);
+        audio_stop();
+        F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+        return 0;
+    case KWID_WM_ACTIVATE: {
+        U state = wp & 0xFFFFu;
+        log_audio("WM_ACTIVATE", state);
+        if (state == 0) {
+            /* Lost foreground (Desktop / Stock / another app): release DEV 0 cleanly! */
+            lock_audio();
+            if (g_playing && !g_audio_paused) {
+                g_resume_on_activate = 1;
+                g_resume_byte_pos = g_last_pos_bytes;
+                release_waveout_locked("waveOutClose deactivate");
+            }
+            unlock_audio();
+        } else if (g_resume_on_activate) {
+            /* Regained foreground: reacquire DEV 0 and restore volume + position! */
+            lock_audio();
+            U rpos = g_resume_byte_pos;
+            g_resume_on_activate = 0;
+            if (g_file != (H)-1 && g_data_len > 0)
+                reopen_and_resume_locked(rpos, "WM_ACTIVATE_RESUME");
+            unlock_audio();
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+        }
+        return 0;
+    }
     case 0x000F: {
         PAINTSTRUCT ps;
         H dc = F(iBeginPaint, H(*)(H, PAINTSTRUCT *))(h, &ps);
@@ -1120,20 +1519,28 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     }
     case 0x0201: { /* WM_LBUTTONDOWN */
         int x = lp & 0xFFFF, y = (lp >> 16) & 0xFFFF;
-        if (!g_show_list && x >= 50 && x < 750 && y >= 306 && y < 346) {
+        if (!g_show_list && x >= 50 && x < 750 && y >= 306 && y < 350) {
             g_seeking = 1;
             F(iSetCapture, H(*)(H))(h);
-            seek_pct(((x - 62) * 100) / 676);
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            g_drag_x1000 = ((x - 62) * 1000) / 676;
+            if (g_drag_x1000 < 0) g_drag_x1000 = 0;
+            if (g_drag_x1000 > 1000) g_drag_x1000 = 1000;
+            U bps = get_file_bps_locked();
+            U tot_s = bps ? (g_data_len / bps) : 0;
+            repaint_seek_region(h, g_drag_x1000, (tot_s * (U)g_drag_x1000) / 1000u, tot_s);
             return 0;
         }
         return 0;
     }
-    case 0x0200: { /* WM_MOUSEMOVE */
+    case 0x0200: { /* WM_MOUSEMOVE — visual preview ONLY, NO waveOutReset storm! */
         if (g_seeking) {
             int x = (short)(lp & 0xFFFF);
-            seek_pct(((x - 62) * 100) / 676);
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            g_drag_x1000 = ((x - 62) * 1000) / 676;
+            if (g_drag_x1000 < 0) g_drag_x1000 = 0;
+            if (g_drag_x1000 > 1000) g_drag_x1000 = 1000;
+            U bps = get_file_bps_locked();
+            U tot_s = bps ? (g_data_len / bps) : 0;
+            repaint_seek_region(h, g_drag_x1000, (tot_s * (U)g_drag_x1000) / 1000u, tot_s);
         }
         return 0;
     }
@@ -1142,6 +1549,11 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         if (g_seeking) {
             g_seeking = 0;
             F(iReleaseCapture, int(*)(void))();
+            seek_x1000(g_drag_x1000);
+            U bps = get_file_bps_locked();
+            U tot_s = bps ? (g_data_len / bps) : 0;
+            repaint_seek_region(h, g_prog_x1000, bps ? (g_last_pos_bytes / bps) : 0, tot_s);
+            repaint_viz_region(h);
             return 0;
         }
         /* Top bar: < HOME, VIDEOS, and PLAYLIST */
@@ -1170,15 +1582,26 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;
         }
-        /* Transport buttons */
+        /* Transport buttons (incl. -10s and +10s!) */
         if (!g_show_list && y >= 340 && y < 412) {
-            if (x >= 56 && x < 180) g_shuffle = !g_shuffle;
-            else if (x >= 282 && x < 346) next_track(-1);
-            else if (x >= 360 && x < 440) toggle_play();
-            else if (x >= 454 && x < 518) next_track(1);
-            else if (x >= 580 && x < 642) { g_vol_pct -= 10; if (g_vol_pct < 0) g_vol_pct = 0; apply_volume(); }
-            else if (x >= 678 && x < 742) { g_vol_pct += 10; if (g_vol_pct > 100) g_vol_pct = 100; apply_volume(); }
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            if (x >= 56 && x < 180) { g_shuffle = !g_shuffle; F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+            else if (x >= 190 && x < 276) {
+                seek_sec(-10);
+                U bps = get_file_bps_locked();
+                U tot_s = bps ? (g_data_len / bps) : 0;
+                repaint_seek_region(h, g_prog_x1000, bps ? (g_last_pos_bytes / bps) : 0, tot_s);
+                repaint_viz_region(h);
+            } else if (x >= 282 && x < 346) { next_track(-1); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+            else if (x >= 360 && x < 440) { toggle_play(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+            else if (x >= 454 && x < 518) { next_track(1); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+            else if (x >= 520 && x < 578) {
+                seek_sec(10);
+                U bps = get_file_bps_locked();
+                U tot_s = bps ? (g_data_len / bps) : 0;
+                repaint_seek_region(h, g_prog_x1000, bps ? (g_last_pos_bytes / bps) : 0, tot_s);
+                repaint_viz_region(h);
+            } else if (x >= 580 && x < 642) { g_vol_pct -= 10; if (g_vol_pct < 0) g_vol_pct = 0; apply_volume(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+            else if (x >= 678 && x < 742) { g_vol_pct += 10; if (g_vol_pct > 100) g_vol_pct = 100; apply_volume(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
             return 0;
         }
         /* Bottom dock */
@@ -1190,7 +1613,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         return 0;
     }
     case 0x0113: {
-        H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"RVC WND", 0);
+        H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (on && !g_hidden_rvc) { F(iShowWindow, int(*)(H, int))(h, 0); g_hidden_rvc = 1; }
         else if (!on && g_hidden_rvc) {
@@ -1198,26 +1621,71 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(h, 0, 0, 0, SCR_W, SCR_H, 0x40u);
             g_hidden_rvc = 0;
         }
-        pump_audio();
-        /* Smooth visualizer decay */
+        if (g_track_ended) {
+            g_track_ended = 0;
+            if (g_track_cnt > 1) next_track(1);
+            else audio_stop();
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            return 0;
+        }
+        if (g_need_full_paint) {
+            g_need_full_paint = 0;
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+        }
+        /* Smooth visualizer animation (~20 Hz ticks, dirty-rect ONLY!) */
+        int viz_dirty = 0;
+        if (g_viz_seen_gen != g_viz_gen) {
+            g_viz_seen_gen = g_viz_gen;
+            viz_dirty = 1;
+        }
         for (int i = 0; i < NUM_BARS; i++) {
+            int old_b = g_bars[i], old_p = g_bar_peak[i];
             if (g_playing) {
                 if (g_bars[i] < g_bar_tgt[i]) g_bars[i] += 10;
                 else if (g_bars[i] > 6) g_bars[i] -= 4;
+                if (g_bars[i] > 52) g_bars[i] = 52;
+                if (g_bars[i] > g_bar_peak[i]) g_bar_peak[i] = g_bars[i];
+                else if (g_bar_peak[i] > 6) g_bar_peak[i] -= 1;
                 if (g_bar_tgt[i] > 8) g_bar_tgt[i] -= 5;
             } else {
                 if (g_bars[i] > 6) g_bars[i] -= 3;
+                if (g_bar_peak[i] > 6) g_bar_peak[i] -= 2;
             }
+            if (g_bars[i] != old_b || g_bar_peak[i] != old_p) viz_dirty = 1;
         }
-        static int tick;
-        /* Repaint cleanly at ~10 Hz while playing, ~1 Hz when idle */
-        if (!g_hidden_rvc && (++tick >= (g_playing ? 1 : 10))) {
-            tick = 0;
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+        if (!g_hidden_rvc && !g_show_list) {
+            if (viz_dirty) repaint_viz_region(h);
+            static int last_px = -1;
+            static U last_sec = 0xFFFFFFFFu;
+            if (g_playing && !g_seeking) {
+                lock_audio();
+                U pos = compute_pos_bytes_locked();
+                U bps = get_file_bps_locked();
+                int x1000 = g_prog_x1000;
+                U tot_s = bps ? (g_data_len / bps) : 0;
+                U cur_s = bps ? (pos / bps) : 0;
+                unlock_audio();
+                int cur_px = (676 * x1000) / 1000;
+                if (cur_px != last_px || cur_s != last_sec) {
+                    last_px = cur_px;
+                    last_sec = cur_s;
+                    repaint_seek_region(h, x1000, cur_s, tot_s);
+                }
+            }
         }
         return 0;
     }
-    case 0x0002:
+    case KWID_WM_QUERYENDSESSION:
+        audio_stop();
+        return 1;
+    case KWID_WM_ENDSESSION:
+    case KWID_WM_CLOSE:
+        audio_stop();
+        g_running = 0;
+        F(iPostQuitMessage, void(*)(int))(0);
+        return 0;
+    case KWID_WM_DESTROY:
+        audio_stop();
         F(iPostQuitMessage, void(*)(int))(0);
         return 0;
     }
@@ -1228,10 +1696,22 @@ __attribute__((section(".text.entry")))
 int entry(H inst, H prev, const wchar_t *cmd, int show) {
     (void)prev; (void)cmd; (void)show;
     memset(__bss_start, 0, (U)(__bss_end - __bss_start));
+
+    /* Single-instance guard: never run two PLAYER.EXE instances fighting over DEV 0 */
+    H existing = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_PLAYER, 0);
+    if (existing) {
+        F(iShowWindow, int(*)(H, int))(existing, 5);
+        F(iSetForegroundWindow, int(*)(H))(existing);
+        return 0;
+    }
+
+    F(iInitializeCriticalSection, void(*)(CRITSEC *))(&g_cs);
+    g_cs_init = 1;
     g_file = (H)-1;
     g_vol_pct = 85;
     g_rng = 1234567;
-    for (int i = 0; i < NUM_BARS; i++) g_bars[i] = 6;
+    g_viz_gen = 1;
+    for (int i = 0; i < NUM_BARS; i++) { g_bars[i] = 6; g_bar_peak[i] = 6; g_bar_tgt[i] = 8; }
 
     char tc = '0';
     H tf = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\MD\\KWID\\theme.txt", 0x80000000u, 1, 0, 3, 0, 0);
@@ -1246,7 +1726,6 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
         F(iCloseHandle, int(*)(H))(f);
     } else fill_fallback_bg();
 
-    /* Scan all likely music locations recursively! */
     scan_dir_rec(u"\\MD\\KWID\\MUSIC", 2);
     scan_dir_rec(u"\\MD\\MUSIC", 2);
     scan_dir_rec(u"\\MD", 2);
@@ -1256,9 +1735,15 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     if (g_track_cnt == 0) {
         wcpy(g_sub_msg, u"Copy .MP3 or .WAV songs onto USB stick", 96);
     } else {
-        /* Auto-start first song so music actually plays immediately! */
         start_track(0);
     }
+
+    /* Spawn dedicated background decode & waveOut feed thread */
+    g_worker_run = 1;
+    U tid = 0;
+    g_worker_h = F(iCreateThread, H(*)(void *, U, U(*)(void *), void *, U, U *))(
+        0, 0, audio_worker_proc, 0, 0, &tid
+    );
 
     H sdc = F(iGetDC, H(*)(H))(0);
     BMI bi; memset(&bi, 0, sizeof(bi));
@@ -1267,7 +1752,13 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_bmp = F(iCreateDIBSection, H(*)(H, const BMI *, U, void **, H, U))(sdc, &bi, 0, (void **)&g_dib, 0, 0);
     g_memdc = F(iCreateCompatibleDC, H(*)(H))(sdc);
     F(iReleaseDC, int(*)(H, H))(0, sdc);
-    if (!g_bmp || !g_dib || !g_memdc) return 2;
+    if (!g_bmp || !g_dib || !g_memdc) {
+        g_worker_run = 0;
+        if (g_worker_h) { F(iWaitForSingleObject, U(*)(H, U))(g_worker_h, 2000); F(iCloseHandle, int(*)(H))(g_worker_h); }
+        audio_stop();
+        F(iDeleteCriticalSection, void(*)(CRITSEC *))(&g_cs);
+        return 2;
+    }
     F(iSelectObject, H(*)(H, H))(g_memdc, g_bmp);
 
     g_fnt_title  = make_font(34, 700);
@@ -1277,15 +1768,21 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_fnt_tiny   = make_font(12, 700);
 
     WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
-    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = u"KwidPlayerV3";
+    wc.style = 3; wc.proc = (void *)wnd_proc; wc.inst = inst; wc.cls = KWID_CLS_PLAYER;
     F(iRegisterClassW, int(*)(const WNDCLASSW *))(&wc);
     g_hwnd = F(iCreateWindowExW, H(*)(U, const wchar_t *, const wchar_t *, U, int, int, int, int, H, H, H, void *))(
-        0, u"KwidPlayerV3", u"KWID Player", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
+        0, KWID_CLS_PLAYER, u"KWID Player", 0x90000000u, 0, 0, SCR_W, SCR_H, 0, 0, inst, 0
     );
-    if (!g_hwnd) return 3;
+    if (!g_hwnd) {
+        g_worker_run = 0;
+        if (g_worker_h) { F(iWaitForSingleObject, U(*)(H, U))(g_worker_h, 2000); F(iCloseHandle, int(*)(H))(g_worker_h); }
+        audio_stop();
+        F(iDeleteCriticalSection, void(*)(CRITSEC *))(&g_cs);
+        return 3;
+    }
 
     F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
-    F(iSetTimer, U(*)(H, U, U, void *))(g_hwnd, 1, 80, 0);
+    F(iSetTimer, U(*)(H, U, U, void *))(g_hwnd, 1, 50, 0); /* 20 Hz lightweight dirty-rect UI tick */
 
     MSG msg;
     while (g_running) {
@@ -1294,9 +1791,15 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
             F(iTranslateMessage, int(*)(const MSG *))(&msg);
             F(iDispatchMessageW, int(*)(const MSG *))(&msg);
         }
-        F(iSleep, void(*)(U))(20);
+        F(iSleep, void(*)(U))(15);
     }
 
+    g_worker_run = 0;
+    if (g_worker_h) {
+        F(iWaitForSingleObject, U(*)(H, U))(g_worker_h, 2000);
+        F(iCloseHandle, int(*)(H))(g_worker_h);
+        g_worker_h = 0;
+    }
     audio_stop();
     F(iKillTimer, int(*)(H, U))(g_hwnd, 1);
     F(iDeleteObject, int(*)(H))(g_fnt_title);
@@ -1306,6 +1809,8 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     F(iDeleteObject, int(*)(H))(g_fnt_tiny);
     F(iDeleteDC, int(*)(H))(g_memdc);
     F(iDeleteObject, int(*)(H))(g_bmp);
+    F(iDeleteCriticalSection, void(*)(CRITSEC *))(&g_cs);
+    g_cs_init = 0;
     return 0;
 }
 #endif /* !HOST_PREVIEW */

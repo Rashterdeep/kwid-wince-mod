@@ -23,6 +23,8 @@ typedef void *H;
 extern void *IAT[];
 extern char __bss_start[], __bss_end[];
 
+#include "../common/audio_session.h"
+
 enum {
     iCreateFileW,
     iReadFile,
@@ -67,6 +69,9 @@ enum {
     iSetCapture,
     iReleaseCapture,
     iSleep,
+    iSetFilePointer,
+    iPostMessageW,
+    iSetForegroundWindow,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -277,6 +282,67 @@ static int launch_app(const wchar_t *p1, const wchar_t *p2) {
     return ok;
 }
 
+static void fmt_u_a_h(char *o, U v) {
+    char t[12]; int i = 0, j = 0; if (!v) { o[0] = '0'; o[1] = 0; return; }
+    while (v) { t[i++] = (char)('0' + (v % 10)); v /= 10; } while (i) o[j++] = t[--i]; o[j] = 0;
+}
+
+static void log_home(const char *tag, U val) {
+    H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(
+        KWID_AUDIO_LOG_PATH, 0x40000000u, 0, 0, 4, 0x80, 0
+    );
+    if (f == (H)-1) return;
+    U sz = F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 2);
+    if (sz > KWID_LOG_MAX_BYTES) F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 0);
+    char b[160]; int p = 0;
+    char ts[12]; fmt_u_a_h(ts, F(iGetTickCount, U(*)(void))());
+    b[p++] = '['; for (int i = 0; ts[i] && p < 120; i++) b[p++] = ts[i]; b[p++] = ']'; b[p++] = ' ';
+    for (int i = 0; tag[i] && p < 136; i++) b[p++] = tag[i];
+    b[p++] = '=';
+    char vs[12]; fmt_u_a_h(vs, val);
+    for (int i = 0; vs[i] && p < 156; i++) b[p++] = vs[i];
+    b[p++] = '\r'; b[p++] = '\n';
+    U w = 0; F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, b, (U)p, &w, 0);
+    F(iCloseHandle, int(*)(H))(f);
+}
+
+/* Cleanly ask all KWID child media apps to close & release waveOut DEV 0 before switching UIs */
+static void close_kwid_audio_apps(void) {
+    static const wchar_t *cls[4] = {
+        KWID_CLS_PLAYER, KWID_CLS_VIDEO, KWID_CLS_SNURK, KWID_CLS_MAP
+    };
+    int sent = 0;
+    for (int i = 0; i < 4; i++) {
+        H w = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(cls[i], 0);
+        if (w) {
+            F(iPostMessageW, int(*)(H, U, U, int))(w, KWID_MSG_RELEASE_AUDIO, 0, 0);
+            F(iPostMessageW, int(*)(H, U, U, int))(w, KWID_WM_CLOSE, 0, 0);
+            sent++;
+        }
+    }
+    log_home("HOME_CLOSE_AUDIO_APPS", (U)sent);
+    if (sent > 0) F(iSleep, void(*)(U))(320);
+}
+
+/* Reliably return to Renault MediaNav stock UI without killing AppMain.exe.
+ * NOTE: PROBE_LOG.TXT shows "ULC LAUNCHER" is a [-10,-10,0,0] host window, so launching
+ * AppMain.exe lets Renault's own single-instance logic raise the real stock Qt UI cleanly. */
+static void switch_to_stock_ui(void) {
+    close_kwid_audio_apps();
+    int ok = launch_app(u"\\Storage Card\\System\\AppMain.exe", 0);
+    log_home("HOME_SWITCH_STOCK_LAUNCH", (U)ok);
+    if (!ok) {
+        H ulc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_ULC_CLS, 0);
+        if (ulc) {
+            log_home("HOME_SWITCH_STOCK_FALLBACK_ULC", 1);
+            F(iShowWindow, int(*)(H, int))(ulc, 5);
+            F(iSetForegroundWindow, int(*)(H))(ulc);
+        }
+    }
+    g_running = 0;
+    F(iPostQuitMessage, void(*)(int))(0);
+}
+
 static H make_font(int h, int w) {
     LOGFONTW lf; memset(&lf, 0, sizeof(lf));
     lf.height = -h; lf.weight = w; lf.quality = 4; wcpy(lf.face, u"Tahoma", 32);
@@ -445,11 +511,11 @@ static void paint_all(H dc) {
         static const int icy[2] = { 162, 326 };
         static const wchar_t *lb[6] = {
             u"Music", u"Maps", u"FM Radio",
-            u"Phone & BT", u"Files", u"Desktop"
+            u"Phone & BT", u"Files", u"Back to Stock"
         };
         static const wchar_t *sb[6] = {
             u"USB Audio", u"Road Nav", u"Stock Tuner",
-            u"Calls & Music", u"Explorer", u"WinCE"
+            u"Calls & Music", u"Explorer", u"MediaNav UI"
         };
         for (int r = 0; r < 2; r++)
             for (int c = 0; c < 3; c++) {
@@ -639,12 +705,14 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
                         int k = r * 3 + c;
                         if (k == 0) { launch_app(u"\\MD\\PLAYER.EXE", u"\\Storage Card4\\KWID\\PLAYER.EXE"); g_mode = MODE_HOME; }
                         else if (k == 1) { launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE"); g_mode = MODE_HOME; }
-                        else if (k == 2 || k == 3) {
-                            if (launch_app(u"\\Storage Card\\System\\AppMain.exe", 0)) {
-                                g_running = 0; F(iPostQuitMessage, void(*)(int))(0);
-                            }
-                        } else if (k == 4) { launch_app(u"\\Windows\\explorer.exe", 0); g_mode = MODE_HOME; }
-                        else if (k == 5) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); }
+                        else if (k == 2 || k == 3 || k == 5) {
+                            switch_to_stock_ui();
+                            return 0;
+                        } else if (k == 4) {
+                            close_kwid_audio_apps();
+                            launch_app(u"\\Windows\\explorer.exe", 0);
+                            g_mode = MODE_HOME;
+                        }
                         F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
                         return 0;
                     }
@@ -670,9 +738,8 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             if (x >= 22 && x < 478) launch_app(u"\\MD\\PLAYER.EXE", u"\\Storage Card4\\KWID\\PLAYER.EXE");
             else if (x >= 494 && x < 580) launch_app(u"\\MD\\MAP.EXE", u"\\Storage Card4\\KWID\\MAP.EXE");
             else if (x >= 592 && x < 678) {
-                if (launch_app(u"\\Storage Card\\System\\AppMain.exe", 0)) {
-                    g_running = 0; F(iPostQuitMessage, void(*)(int))(0);
-                }
+                switch_to_stock_ui();
+                return 0;
             } else if (x >= 690 && x < 776) {
                 g_mode = MODE_APPS;
                 F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
@@ -681,7 +748,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         return 0;
     }
     case 0x0113: {
-        H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"RVC WND", 0);
+        H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (on && !g_hidden_rvc) { F(iShowWindow, int(*)(H, int))(h, 0); g_hidden_rvc = 1; }
         else if (!on && g_hidden_rvc) {
@@ -701,7 +768,13 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         }
         return 0;
     }
-    case 0x0002:
+    case KWID_WM_CLOSE:
+        close_kwid_audio_apps();
+        g_running = 0;
+        F(iPostQuitMessage, void(*)(int))(0);
+        return 0;
+    case KWID_WM_DESTROY:
+        close_kwid_audio_apps();
         F(iPostQuitMessage, void(*)(int))(0);
         return 0;
     }
@@ -712,6 +785,14 @@ __attribute__((section(".text.entry")))
 int entry(H inst, H prev, const wchar_t *cmd, int show) {
     (void)prev; (void)cmd; (void)show;
     memset(__bss_start, 0, (U)(__bss_end - __bss_start));
+
+    /* Single-instance guard: bring existing KWIDHOME window forward instead of duplicating */
+    H existing = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_HOME, 0);
+    if (existing) {
+        F(iShowWindow, int(*)(H, int))(existing, 5);
+        F(iSetForegroundWindow, int(*)(H))(existing);
+        return 0;
+    }
     g_angle = 2; /* Front-Right 3/4 hero angle */
 
     wcpy(g_card_title, u"", 48);

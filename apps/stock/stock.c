@@ -89,9 +89,12 @@ static void close_kwid_apps(void) {
     };
     for (int i = 0; i < 5; i++) {
         H w = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(cls[i], 0);
-        if (w) F(iPostMessageW, int(*)(H, U, U, int))(w, 0x0010u /* WM_CLOSE */, 0, 0);
+        if (w) {
+            F(iPostMessageW, int(*)(H, U, U, int))(w, 0x8001u /* release audio */, 0, 0);
+            F(iPostMessageW, int(*)(H, U, U, int))(w, 0x0010u /* WM_CLOSE */, 0, 0);
+        }
     }
-    F(iSleep, void(*)(U))(300);
+    F(iSleep, void(*)(U))(320);
 }
 
 /* Hard safety guard: strictly refuses to delete anything outside \Storage Card4\KWID */

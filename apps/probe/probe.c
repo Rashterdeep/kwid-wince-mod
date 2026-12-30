@@ -37,6 +37,9 @@ enum {
     iFindNextFileW,
     iFindClose,
     iGetLastError,
+    iLoadLibraryW,
+    iFreeLibrary,
+    iGetProcAddressW,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -242,6 +245,40 @@ static void check_com_ports(void) {
     }
 }
 
+static void probe_dll(const wchar_t *name, const char *label, const wchar_t *sym) {
+    H mod = F(iLoadLibraryW, H(*)(const wchar_t *))(name);
+    log_s("  "); log_s(label); log_s(": ");
+    if (mod) {
+        log_s("PRESENT");
+        if (sym) {
+            void *p = F(iGetProcAddressW, void *(*)(H, const wchar_t *))(mod, sym);
+            log_s(p ? " (sym OK)" : " (sym missing)");
+        }
+        F(iFreeLibrary, int(*)(H))(mod);
+    } else {
+        log_s("MISSING (err="); log_u(F(iGetLastError, U(*)(void))()); log_ch(')');
+    }
+    log_nl();
+}
+
+static void check_media_dlls(void) {
+    log_s("--- MEDIA / DIRECTSHOW / CODEC PROBE ---"); log_nl();
+    probe_dll(u"quartz.dll",    "quartz.dll (DirectShow)", u"DllGetClassObject");
+    probe_dll(u"ddraw.dll",     "ddraw.dll (DirectDraw)",  u"DirectDrawCreate");
+    probe_dll(u"ole32.dll",     "ole32.dll (COM)",         u"CoCreateInstance");
+    probe_dll(u"msacm32.dll",   "msacm32.dll (ACM)",       0);
+    probe_dll(u"wmvcore.dll",   "wmvcore.dll (WMV)",       0);
+    probe_dll(u"wmadmod.dll",   "wmadmod.dll (WMA dec)",   0);
+    probe_dll(u"wmvdmod.dll",   "wmvdmod.dll (WMV dec)",   0);
+    probe_dll(u"mp4sdmod.dll",  "mp4sdmod.dll (MPEG4)",    0);
+    probe_dll(u"wavedev2_i2s.dll",  "wavedev2_i2s.dll",    0);
+    probe_dll(u"wavedev2_i2s2.dll", "wavedev2_i2s2.dll",   0);
+    list_dir(u"\\Windows\\*quartz*", "\\Windows\\*quartz*");
+    list_dir(u"\\Windows\\*mp*",     "\\Windows\\*mp*");
+    list_dir(u"\\Windows\\*wave*",   "\\Windows\\*wave*");
+    list_dir(u"\\Windows\\*vid*",    "\\Windows\\*vid*");
+}
+
 __attribute__((section(".text.entry")))
 int entry(H inst, H prev, const wchar_t *cmd, int show) {
     (void)inst; (void)prev; (void)cmd; (void)show;
@@ -298,6 +335,7 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     list_dir(u"\\Storage Card4\\NNG\\*", "\\Storage Card4\\NNG");
 
     check_com_ports();
+    check_media_dlls();
 
     log_s("--- WINDOWS ---"); log_nl();
     g_win_count = 0;
