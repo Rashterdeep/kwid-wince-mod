@@ -7,14 +7,12 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 ## Download Ready-to-Use USB Pack (`v10.0`)
 
-- **Complete USB Pack (Recommended — Suite + Full 5-State Offline Maps):**
-  **[Download `kwid-usb-pack-v10.0.zip` (29.7 MB)](https://github.com/Rashterdeep/kwid-wince-mod/releases/download/v10.0/kwid-usb-pack-v10.0.zip)**
-- **5-State Maps Only (if upgrading from `v9.0`):**
-  **[Download `kwid-map-5states-v10.0.zip` (26.2 MB)](https://github.com/Rashterdeep/kwid-wince-mod/releases/download/v10.0/kwid-map-5states-v10.0.zip)**
-- **Core EXEs + UI Only (no map data):**
-  **[Download `kwid-usb-pack.zip` (3.5 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+- **Complete USB Pack (All EXEs + UI Assets + Full 5-State Offline Maps):**
+  **[Download `kwid-usb-pack.zip` (29.7 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+- **Standalone `MAP.EXE` v9.0 only:**
+  **[Download `MAP.EXE` (47 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/MAP.EXE)**
 
-> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack-v10.0.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
+> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
 > - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy the suite safely into `\Storage Card4\KWID\`.
 > - To return to stock MediaNav (or completely uninstall `\Storage Card4\KWID\`), use **`Back to Stock`** in All Apps or run **`STOCK.EXE`**.
 
@@ -116,12 +114,10 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 9,728 B | `e39723cadea6e1cb868d8e2e0a3bb3c1720365f81bd2f7140b720cd08e5c36a0` |
-| `KWID/MAP/map_5states.kvec` (Release) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
-| `KWID/MAP/places.idx` (Release) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
-| `KWID/MAP/routes.krg` (Release) | 7,113,926 B | `cb5719925bccecf9b7c4920b1bfb8c8815383637e2b08342c8a0684354912d45` |
-| `kwid-usb-pack-v10.0.zip` (Release) | 31,166,225 B | `1f3595514923799033deeef8a845cb693292d6ac0f753606af1ab1c9716eb0ac` |
-| `kwid-map-5states-v10.0.zip` (Release) | 27,489,818 B | `92cadab0d9a490dcfa56b7904b663a66420ea74f4efa4b019a398665ca499342` |
-| `kwid-usb-pack.zip` (core only) | 3,676,429 B | `75ef8748ac913d26e9f833d0d334aaf2181d1a8f74a5b3d96f9d1b23114cfa1f` |
+| `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
+| `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
+| `KWID/MAP/routes.krg` (in zip) | 7,113,926 B | `cb5719925bccecf9b7c4920b1bfb8c8815383637e2b08342c8a0684354912d45` |
+| `kwid-usb-pack.zip` (complete v10.0) | 31,166,225 B | `1f3595514923799033deeef8a845cb693292d6ac0f753606af1ab1c9716eb0ac` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
