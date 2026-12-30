@@ -142,7 +142,8 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `STOCK.EXE` (v11.0) | 9,216 B | `267d15e6882218ee578d401fd6d485eb925fa70201346572693b2833fe29d550` |
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
-| `PROBE.EXE` | 9,728 B | `e39723cadea6e1cb868d8e2e0a3bb3c1720365f81bd2f7140b720cd08e5c36a0` |
+| `PROBE.EXE` (v2.0 Phase 0) | 17,920 B | `39e8b34a7d36ac9e6029aea63b974d47462556c7b52f9c9c037bbb2752619d30` |
+| `BACKUP.EXE` (v1.0 Phase 0) | 16,384 B | `8de913c32b6d60e34a2c7e56418f77ed0233484057c9aa46afd7a48c4edf9b33` |
 | `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
 | `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
 | `KWID/MAP/routes.krg` (`KRG2`, in zip) | 10,221,778 B | `8fdb851dd90d515c38d80faff9788979ad20987c85e22c53aa6687c3590d7644` |
