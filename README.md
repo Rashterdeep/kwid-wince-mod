@@ -139,16 +139,16 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
 | `MAP.EXE` (v9.1) | 50,176 B | `e34ef2da2e672d3e9631566d7737a7613d1c075a6cee537e10e94d096f25733e` |
 | `INSTALL.EXE` (v2.0) | 15,872 B | `0a1677bdb1bd836488d908ddb963f803c198f955db3706928a32720d1d53da6f` |
-| `STOCK.EXE` (v11.0) | 9,216 B | `267d15e6882218ee578d401fd6d485eb925fa70201346572693b2833fe29d550` |
+| `STOCK.EXE` (v1.1) | 9,728 B | `1676c4ecc800d5603c2a6399c71b308d03b5da3d3d840115795ebca3659b214d` |
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
-| `KWIDBOOT.EXE` (v1.1 Phase 1) | 13,824 B | `144897533992fc1aab0e6a6d80a8803f23deec090ff309f72a2e414dd7a50f2b` |
+| `KWIDBOOT.EXE` (v2.0 NNGNAVI wrapper) | 13,312 B | `fb9330552805efb9a4f6b2e1d0ba11ba7577e94f7634c831279ac8d02755c88d` |
 | `PROBE.EXE` (v2.0 Phase 0) | 17,920 B | `39e8b34a7d36ac9e6029aea63b974d47462556c7b52f9c9c037bbb2752619d30` |
 | `BACKUP.EXE` (v1.0 Phase 0) | 16,384 B | `8de913c32b6d60e34a2c7e56418f77ed0233484057c9aa46afd7a48c4edf9b33` |
 | `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
 | `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
 | `KWID/MAP/routes.krg` (`KRG2`, in zip) | 10,221,778 B | `8fdb851dd90d515c38d80faff9788979ad20987c85e22c53aa6687c3590d7644` |
-| `kwid-usb-pack.zip` (complete v11.3) | 32,863,404 B | `4c0deceb9a341033c4a9b30c719613422f49fddbc4aa37f619e4da29e93f9691` |
+| `kwid-usb-pack.zip` (complete v11.3) | 32,862,964 B | `cd10d27755fe7e17de3d13148bc959b1e3ddc1beb6a0b0914486894c341fa0b4` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
