@@ -1,4 +1,4 @@
-/* VIDEO.EXE v3.0 — Modern Cinema Hub + Floating PREV/NEXT Overlay Bar for Renault Kwid MediaNav
+/* VIDEO.EXE v3.2 — Modern Cinema Hub + Non-Activating PREV/NEXT Overlay Bar (Auto-Safe Fallback)
  * Target: LAN5200WR2, WinCE 6.0 MIPS32 LE (~500 MHz, ~233 MB RAM), 800x480 single-touch resistive.
  *
  * Key upgrades over v2.0:
@@ -267,14 +267,34 @@ static void log_str_to(const wchar_t *path, const char *tag, const wchar_t *wval
     F(iCloseHandle, int(*)(H))(f);
 }
 
+static int g_bar_shown = 0;
+static int g_bar_enabled = 1;
+static int g_bar_pending = 0;
+static U g_launch_tick = 0;
+static U g_bar_shown_tick = 0;
+
 static void show_vid_bar(int show) {
     if (!g_bar_hwnd) return;
     if (show) {
-        F(iShowWindow, int(*)(H, int))(g_bar_hwnd, 5);
-        F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_bar_hwnd, (H)-1, 0, 0, SCR_W, BAR_H, 0x40u);
-        F(iInvalidateRect, int(*)(H, const RECT *, int))(g_bar_hwnd, 0, 0);
+        if (!g_bar_enabled) return;
+        if (!g_bar_shown) {
+            /* CRITICAL: SnurkPlayer calls if (GetForegroundWindow() != window) ui.quit = 1;
+               MUST use SWP_NOACTIVATE (0x10) + SW_SHOWNA (8) so we NEVER steal focus! */
+            F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(
+                g_bar_hwnd, (H)-1, 0, 0, SCR_W, BAR_H, 0x0010u /* SWP_NOACTIVATE */ | 0x0040u /* SWP_SHOWWINDOW */
+            );
+            F(iShowWindow, int(*)(H, int))(g_bar_hwnd, 8 /* SW_SHOWNA */);
+            F(iInvalidateRect, int(*)(H, const RECT *, int))(g_bar_hwnd, 0, 0);
+            g_bar_shown = 1;
+            g_bar_shown_tick = F(iGetTickCount, U(*)(void))();
+            log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_BAR_SHOWN_NOACTIVATE", 1);
+        }
     } else {
-        F(iShowWindow, int(*)(H, int))(g_bar_hwnd, 0);
+        if (g_bar_shown) {
+            F(iShowWindow, int(*)(H, int))(g_bar_hwnd, 0);
+            g_bar_shown = 0;
+        }
+        g_bar_shown_tick = 0;
     }
 }
 
@@ -313,6 +333,7 @@ static int launch_video(int idx) {
 
     /* Cleanly stop any running SnurkPlayer FIRST so DEV 0 is free */
     g_playing_bar = 0;
+    g_bar_pending = 0;
     show_vid_bar(0);
     close_snurk();
     ensure_audio_handoff();
@@ -333,25 +354,16 @@ static int launch_video(int idx) {
         if (pi.thread) F(iCloseHandle, int(*)(H))(pi.thread);
         g_snurk_proc = pi.proc;
         wcpy(g_status, u"Playing: ", 96); wcat(g_status, g_name[idx], 96);
-        /* Hide VIDEO.EXE playlist so SnurkPlayer gets full focus & screen */
-        F(iShowWindow, int(*)(H, int))(g_hwnd, 0);
+        /* Leave g_hwnd behind SnurkPlayer (same as v10.0!) so WinCE Desktop never flashes in between.
+           Wait 1500 ms (non-blocking in WM_TIMER) before showing the NOACTIVATE top bar. */
         g_playing_bar = 1;
-        /* Wait briefly for SnurkPlayer to open its STATIC window before floating PREV/NEXT bar */
-        F(iSleep, void(*)(U))(650);
-        if (snurk_is_running()) {
-            log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_ALIVE_650MS", 1);
-            show_vid_bar(1);
-        } else {
-            /* SnurkPlayer exited immediately (unsupported codec / corrupt file / out of RAM) */
-            log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_ALIVE_650MS", 0);
-            g_playing_bar = 0;
-            wcpy(g_status, u"Cannot play file - convert to 320x192 MP4 or MJPEG AVI!", 96);
-            F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
-            F(iSetForegroundWindow, int(*)(H))(g_hwnd);
-        }
+        g_launch_tick = F(iGetTickCount, U(*)(void))();
+        g_bar_pending = g_bar_enabled;
+        log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_BAR_ENABLED", (U)g_bar_enabled);
     } else {
         wcpy(g_status, u"SnurkPlayer.exe missing on \\MD\\ or Storage Card4\\KWID\\", 96);
         g_playing_bar = 0;
+        g_bar_pending = 0;
         show_vid_bar(0);
     }
     return ok;
@@ -540,7 +552,7 @@ static int bar_wnd_proc(H h, U msg, U wp, int lp) {
         int x = lp & 0xFFFF;
         if (x < 124) {
             /* Back to modern Video Playlist */
-            g_playing_bar = 0; show_vid_bar(0); close_snurk();
+            g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0); close_snurk();
             F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
             F(iSetForegroundWindow, int(*)(H))(g_hwnd);
             F(iInvalidateRect, int(*)(H, const RECT *, int))(g_hwnd, 0, 0);
@@ -553,8 +565,10 @@ static int bar_wnd_proc(H h, U msg, U wp, int lp) {
         }
         return 0;
     }
+    case 0x0021: /* WM_MOUSEACTIVATE -> MA_NOACTIVATE (3) so taps never kill SnurkPlayer */
+        return 3;
     case KWID_WM_CLOSE:
-        g_playing_bar = 0; show_vid_bar(0); return 0;
+        g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0); return 0;
     }
     return F(iDefWindowProcW, int(*)(H, U, U, int))(h, msg, wp, lp);
 }
@@ -563,7 +577,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
     switch (msg) {
     case 0x0014: return 1;
     case KWID_MSG_RELEASE_AUDIO:
-        g_playing_bar = 0; show_vid_bar(0); close_snurk();
+        g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0); close_snurk();
         log_line_to(KWID_AUDIO_LOG_PATH, "VIDEO_RECV_RELEASE_AUDIO", 1);
         return 0;
     case KWID_WM_ACTIVATE:
@@ -577,7 +591,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         int x = lp & 0xFFFF, y = (lp >> 16) & 0xFFFF;
         if (y >= 10 && y < 78) {
             if (x >= 18 && x < 146) {
-                g_playing_bar = 0; show_vid_bar(0); close_snurk();
+                g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0); close_snurk();
                 g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0;
             }
             if (x >= 648 && x < 780) { rescan_videos(); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0; }
@@ -605,9 +619,25 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (g_playing_bar) {
+            U now = F(iGetTickCount, U(*)(void))();
             if (!snurk_is_running()) {
-                /* SnurkPlayer actually exited -> hide overlay bar & return cleanly to list! */
-                g_playing_bar = 0; show_vid_bar(0);
+                U elapsed = g_launch_tick ? (now - g_launch_tick) : 0u;
+                log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_LAUNCH_ELAPSED_MS", elapsed);
+                /* If SnurkPlayer died right after showing the top bar, WinCE 6.0 stole focus.
+                   Disable the overlay bar for this session and relaunch identically to v10.0! */
+                if (g_bar_enabled && g_bar_shown && g_bar_shown_tick && (now - g_bar_shown_tick) < 2000u) {
+                    log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_BAR_CONFLICT_FALLBACK", 1);
+                    g_bar_enabled = 0;
+                    g_bar_pending = 0;
+                    show_vid_bar(0);
+                    launch_video(g_cur_idx);
+                    return 0;
+                }
+                if (g_bar_pending) {
+                    log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_DIED_BEFORE_BAR", 1);
+                }
+                /* SnurkPlayer exited -> hide overlay bar & return cleanly to list! */
+                g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0);
                 if (!on) {
                     F(iShowWindow, int(*)(H, int))(h, 5);
                     F(iSetForegroundWindow, int(*)(H))(h);
@@ -615,9 +645,14 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
                 }
             } else if (on) {
                 show_vid_bar(0);
-            } else {
-                F(iShowWindow, int(*)(H, int))(g_bar_hwnd, 5);
-                F(iSetWindowPos, int(*)(H, H, int, int, int, int, U))(g_bar_hwnd, (H)-1, 0, 0, SCR_W, BAR_H, 0x10u);
+            } else if (g_bar_enabled && g_bar_pending) {
+                if ((now - g_launch_tick) >= 1500u) {
+                    g_bar_pending = 0;
+                    show_vid_bar(1);
+                }
+            } else if (g_bar_enabled && !g_bar_pending) {
+                /* Only show once if returning from reverse camera; never steal focus! */
+                show_vid_bar(1);
             }
             return 0;
         }
@@ -630,10 +665,10 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         return 0;
     }
     case KWID_WM_CLOSE:
-        g_playing_bar = 0; show_vid_bar(0); close_snurk();
+        g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0); close_snurk();
         g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0;
     case KWID_WM_DESTROY:
-        g_playing_bar = 0; show_vid_bar(0);
+        g_playing_bar = 0; g_bar_pending = 0; show_vid_bar(0);
         F(iPostQuitMessage, void(*)(int))(0); return 0;
     }
     return F(iDefWindowProcW, int(*)(H, U, U, int))(h, msg, wp, lp);

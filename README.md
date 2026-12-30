@@ -1,14 +1,16 @@
-# kwid-wince-mod (v11.0)
+# kwid-wince-mod (v11.2)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
 > **Hardware verified via `PROBE_LOG.TXT`:** **MIPS32 LE** (`Au1320`, 1-core, ~500 MHz), **233 MB RAM** (~203 MB free), WinCE 6.0, `800×480` 4-wire single-touch resistive screen.
 > **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~63 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app (plus floating pills/bars) checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
 
-## Download Ready-to-Use USB Pack (`v11.0`)
+## Download Ready-to-Use USB Pack (`v11.2`)
 
 - **Complete USB Pack (All EXEs + UI Assets + Full 5-State Offline Maps + `KRG2` Routing):**
   **[Download `kwid-usb-pack.zip` (31.3 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+- **Standalone `VIDEO.EXE` v3.2 (quick fix — replace only this EXE on USB):**
+  **[Download `VIDEO.EXE` (21 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/VIDEO.EXE)**
 - **Standalone `MAP.EXE` v9.1:**
   **[Download `MAP.EXE` (49 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/MAP.EXE)**
 
@@ -16,6 +18,14 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 > - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy cleanly into **`\Storage Card4\KWID\`** (stock OS untouched).
 > - **Two-way UI switcher:** Tap **`Back to Stock`** in All Apps → raises Renault MediaNav **and** floats a small **`KWID UI`** pill at the top center (auto-hidden when reversing) so you can jump **back to custom UI in 1 tap** without modifying `AppMain.exe`.
 > - **1-tap Revert / Uninstall:** Run **`STOCK.EXE`** → tap **`UNINSTALL + BACK TO STOCK`** to delete ONLY `\Storage Card4\KWID\` and restore pure stock MediaNav.
+
+## What's New in v11.2 (Video Playback Regression Fix!)
+
+- **Fixed `VIDEO.EXE` v3.2 closing `SnurkPlayer.exe` immediately on launch:**
+  - Root cause found in upstream `SnurkPlayer/src/controls.h:214`: `if (GetForegroundWindow() != window) ui.quit = 1;`.
+  - In `v11.0`/`v11.1`, the floating top bar (`KwidVidBarV1`) called `ShowWindow(..., SW_SHOW)` + `SetWindowPos` without `SWP_NOACTIVATE` every `100 ms`, stealing foreground focus and immediately quitting `SnurkPlayer`.
+  - Fix: deferred bar show (`1500 ms`, non-blocking), leaves `VIDEO.EXE` behind `SnurkPlayer` (matching `v10.0`), uses `SWP_NOACTIVATE | SWP_SHOWWINDOW` + `SW_SHOWNA` + `WM_MOUSEACTIVATE → MA_NOACTIVATE`, and adds an **auto-safe fallback** that disables the bar and automatically relaunches with zero overlay if WinCE 6.0 still causes `SnurkPlayer` to exit within `2 s` of showing the bar.
+  - Added detailed diagnostics to `\MD\VIDEO_LOG.TXT` (`VIDEO_LAUNCH_FILE`, `VIDEO_SNURK_EXIT_CODE`, `VIDEO_LAUNCH_ELAPSED_MS`, `VIDEO_BAR_CONFLICT_FALLBACK`, `VIDEO_SNURK_DIED_BEFORE_BAR`).
 
 ## What's New in v11.0 (Fixes from Real Car Logs!)
 
@@ -123,7 +133,7 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 |---|---|---|
 | `KWIDHOME.EXE` (v11.0) | 22,528 B | `9836fbe6e6bcb341e4a87aceaceba16cd25021a973f8d5e4fd950aec6285f40d` |
 | `PLAYER.EXE` | 98,304 B | `d19058d6c03e2d642d6ce416ded55d20c3d7e3cd68779ba2b27da737230c4aa3` |
-| `VIDEO.EXE` (v3.1) | 20,992 B | `aa0662941389862ba76b7007d01dbd14d326dd2d62823489b1331d615bb06344` |
+| `VIDEO.EXE` (v3.2) | 21,504 B | `2d3265906e63ad7d67baa8e46a994e950aca7aa8dd882c8ea48a751735129a0f` |
 | `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
 | `MAP.EXE` (v9.1) | 50,176 B | `e34ef2da2e672d3e9631566d7737a7613d1c075a6cee537e10e94d096f25733e` |
 | `INSTALL.EXE` | 17,408 B | `1df6be8f1e50f28b13ee87c954f62730aabd219de6b5437db0cc745551071cbe` |
@@ -134,7 +144,7 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
 | `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
 | `KWID/MAP/routes.krg` (`KRG2`, in zip) | 10,221,778 B | `8fdb851dd90d515c38d80faff9788979ad20987c85e22c53aa6687c3590d7644` |
-| `kwid-usb-pack.zip` (complete v11.1) | 32,853,934 B | `ce590099b834b67f595b22c6d331d22ee8f44fe50f47634b3f142ae85e21265f` |
+| `kwid-usb-pack.zip` (complete v11.2) | 32,854,137 B | `af600d25f9240e79cf71450784c505c735fac5514e8dda76705aecf005c3990f` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
