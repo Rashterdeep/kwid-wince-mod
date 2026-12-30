@@ -1,0 +1,5 @@
+dist/KWID/MAP/*.kvec
+dist/KWID/MAP/*.idx
+dist/KWID/MAP/*.krg
+__pycache__/
+*.pyc

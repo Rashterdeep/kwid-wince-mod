@@ -1,17 +1,33 @@
-# kwid-wince-mod (v9.0)
+# kwid-wince-mod (v10.0)
 
 Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Renault Kwid 1.0 RXT White (`LAN5200WR2`, FW `9.1.3`)**, inspired by [`Suoliman/WindowsCE-car-mod`](https://github.com/Suoliman/WindowsCE-car-mod).
 
 > **Hardware verified via `PROBE_LOG.TXT`:** **MIPS32 LE** (`Au1320`, 1-core, ~500 MHz), **233 MB RAM** (~203 MB free), WinCE 6.0, `800×480` 4-wire single-touch resistive screen.
-> **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~42 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
+> **Safety first:** Runs from FAT32 USB (`\MD\`) or safely from **`\Storage Card4\KWID\`** (~60 MB of 1.8 GB free) — **never touches `\Storage Card\`, `NK.BIN`, `AppMain.exe`, or `NNGNAVI.EXE`.** Every full-screen app checks `RVC WND` every 100 ms and hides immediately when shifting into reverse.
 
-## Download Ready-to-Use USB Pack
+## Download Ready-to-Use USB Pack (`v10.0`)
 
-**[Download `kwid-usb-pack.zip` (9.9 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+- **Complete USB Pack (Recommended — Suite + Full 5-State Offline Maps):**
+  **[Download `kwid-usb-pack-v10.0.zip` (29.7 MB)](https://github.com/Rashterdeep/kwid-wince-mod/releases/download/v10.0/kwid-usb-pack-v10.0.zip)**
+- **5-State Maps Only (if upgrading from `v9.0`):**
+  **[Download `kwid-map-5states-v10.0.zip` (26.2 MB)](https://github.com/Rashterdeep/kwid-wince-mod/releases/download/v10.0/kwid-map-5states-v10.0.zip)**
+- **Core EXEs + UI Only (no map data):**
+  **[Download `kwid-usb-pack.zip` (3.5 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
 
-> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract `kwid-usb-pack.zip` directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
+> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack-v10.0.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy `.mp4`/`.mkv`/`.avi` videos into `KWID\VIDEO\`.
 > - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy the suite safely into `\Storage Card4\KWID\`.
 > - To return to stock MediaNav (or completely uninstall `\Storage Card4\KWID\`), use **`Back to Stock`** in All Apps or run **`STOCK.EXE`**.
+
+## What's New in v10.0 (Phase 4 — Full 5-State Offline Vector Maps!)
+
+- **Complete `KVEC` v1 Offline Vector Map Engine (`MAP.EXE` v9.0, `48,128 B`):**
+  - Covers **ALL 5 states in full `Z14–Z16` street + POI detail**: **Haryana (HR), Delhi (DL), Himachal Pradesh (HP), Rajasthan (RJ), and Punjab (PB)** — **`40.6 MB` uncompressed (`26.2 MB` zipped)**.
+  - **Light Google-Maps-style theme:** warm-gray land, crisp white streets with thin casing, golden NH/SH highways, blue rivers & ponds, green parks, blue route line, red pin, blue GPS dot with heading arrow.
+  - **Progressive zoom decluttering (`Z5–Z16`):** highways → city roads → streets → street names, highway shields (`NH9`, `NH48`, `NH148B`, `MDR107`), and POIs (fuel, hospital, pharmacy, shop, food, bank, school, station) with collision-free screen-space label placement that stays clear of buttons.
+  - **Offline prefix search (`places.idx` — `91,042` places, `O(log N)` binary search):** instant lookup with fixed disjoint `ZXCVBNM` row.
+  - **Offline turn-by-turn A* routing (`routes.krg` — `150,711` nodes, `385,654` edges):** verified real-world corridors (`Satrod→Hansi 16.6 km`, `Hisar→Delhi 179.0 km`, `Delhi→Jaipur 312.4 km`, `Chandigarh→Shimla 115.7 km`, `Amritsar→Ludhiana 150.4 km`), distance + ETA, top navigation banner with next maneuver & road name, GPS dot **route snapping (`<= 60 m`)**, **heading-up / north-up toggle**, auto-recenter, and **automatic off-route rerouting (`> 300 m`)**.
+  - **Bounded memory & speed:** `2–7 ms` software render in host preview, LRU tile cache capped at `<= 12 MB` (`34–468 KB` typical), double-buffered offscreen DIB, zero idle repaint loop, `>= 56 px` resistive touch buttons.
+  - **Reusable PC build pipeline:** [`tools/build_kvec_5states.py`](tools/build_kvec_5states.py) + step-by-step [`docs/MAP_BUILD_GUIDE.md`](docs/MAP_BUILD_GUIDE.md) to regenerate from Geofabrik `.osm.pbf` extracts anytime.
 
 ## What's New in v9.0 (Phases 3, 1, 2 & 5)
 
@@ -74,13 +90,17 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 |---|---|
 | ![Apps Dark](docs/images/apps_dark.png) | ![Apps Light](docs/images/apps_light.png) |
 
-| Real Road Route → Hansi (`MAP.EXE`) | Real Road Route → Hisar (`MAP.EXE`) |
+| Real Road Route → Hansi (`MAP.EXE` v9) | Real Road Route → New Delhi (`MAP.EXE` v9) |
 |---|---|
-| ![Route Hansi](docs/images/map_route.png) | ![Route Hisar](docs/images/map_hisar14.png) |
+| ![Route Hansi](docs/images/map_route.png) | ![Route Delhi](docs/images/map_route_delhi.png) |
 
-| Glass Music Player Backdrop (`PLAYER.EXE`) | 10-Angle 360° Turntable |
+| Hisar Z14 Streets & POIs (`KVEC` v1) | New Delhi Z14 Streets & POIs (`KVEC` v1) |
 |---|---|
-| ![Player Dark](docs/images/player.png) | ![Turntable](docs/images/turntable_dark.png) |
+| ![Hisar Z14](docs/images/map_hisar14.png) | ![Delhi Z14](docs/images/map_delhi14.png) |
+
+| Offline Search (`places.idx`, 91,042 places) | Glass Music Player Backdrop (`PLAYER.EXE`) |
+|---|---|
+| ![Search](docs/images/map_search.png) | ![Player Dark](docs/images/player.png) |
 
 ## Checksums (SHA-256)
 
@@ -90,16 +110,18 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `PLAYER.EXE` | 98,304 B | `d19058d6c03e2d642d6ce416ded55d20c3d7e3cd68779ba2b27da737230c4aa3` |
 | `VIDEO.EXE` | 17,920 B | `8ebec58770efeac2b7d838defe9c2a2c62f177febc148de377a68c6672f98f09` |
 | `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
-| `MAP.EXE` | 60,416 B | `3f0c9da0cccbfc754d354dbeb5d3f5c50de578ffd07eeb6888d8ed7c0d23b8b3` |
+| `MAP.EXE` (v9.0) | 48,128 B | `970958b568da73d00dda871fc0ad7fc6d6ae7ab72400009560e8982c9f08f42f` |
 | `INSTALL.EXE` | 17,408 B | `1df6be8f1e50f28b13ee87c954f62730aabd219de6b5437db0cc745551071cbe` |
 | `STOCK.EXE` | 9,216 B | `ca27480431629c13a40e25b0ae7c6ce586a474a4e4096a6a5b849caee510a78f` |
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
 | `PROBE.EXE` | 9,728 B | `e39723cadea6e1cb868d8e2e0a3bb3c1720365f81bd2f7140b720cd08e5c36a0` |
-| `KWID/MAP/tiles.pak` | 20,347,728 B | `99c3a1bd1588bea2da9edae490ec8ed084a0b6d6d08c918dfb771312498c8e78` |
-| `KWID/MAP/roads.pak` | 18,044 B | `2562c0f00792e4d75c5c436e9d8f7d380191deaa682539a4ffaa63af932acf0c` |
-| `KWID/MAP/places.txt` | 995 B | `ec1703fba8baa94696e6c8db93fcb799c81ae715c94db388ac26cacbecbeaff9` |
-| `kwid-usb-pack.zip` | 10,355,503 B | `50812c6ddcc40173c5ae6ae2af622cb3ec56c7d0974f89b58bcb063a00ace114` |
+| `KWID/MAP/map_5states.kvec` (Release) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
+| `KWID/MAP/places.idx` (Release) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
+| `KWID/MAP/routes.krg` (Release) | 7,113,926 B | `cb5719925bccecf9b7c4920b1bfb8c8815383637e2b08342c8a0684354912d45` |
+| `kwid-usb-pack-v10.0.zip` (Release) | 31,166,225 B | `1f3595514923799033deeef8a845cb693292d6ac0f753606af1ab1c9716eb0ac` |
+| `kwid-map-5states-v10.0.zip` (Release) | 27,489,818 B | `92cadab0d9a490dcfa56b7904b663a66420ea74f4efa4b019a398665ca499342` |
+| `kwid-usb-pack.zip` (core only) | 3,676,429 B | `75ef8748ac913d26e9f833d0d334aaf2181d1a8f74a5b3d96f9d1b23114cfa1f` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
