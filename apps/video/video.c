@@ -40,6 +40,7 @@ enum {
     iPostMessageW, iSetForegroundWindow,
     iLoadLibraryW, iFreeLibrary,
     iwaveOutGetNumDevs, iwaveOutOpen, iwaveOutClose, iwaveOutGetVolume, iwaveOutSetVolume,
+    iGetExitCodeProcess, iTerminateProcess, iWaitForSingleObject,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -86,7 +87,7 @@ typedef struct {
 #define ROW_H  56
 #define ROW_STEP 62
 
-static H g_hwnd, g_bar_hwnd, g_memdc, g_bmp;
+static H g_hwnd, g_bar_hwnd, g_memdc, g_bmp, g_snurk_proc;
 static u16 *g_dib;
 static u16 g_bg[SCR_W * SCR_H];
 static int g_bg_ok = 0, g_light = 0, g_dshow_ok = 0;
@@ -248,6 +249,24 @@ static void ensure_audio_handoff(void) {
     }
 }
 
+static void log_str_to(const wchar_t *path, const char *tag, const wchar_t *wval) {
+    H f = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(path, 0x40000000u, 0, 0, 4, 0x80, 0);
+    if (f == (H)-1) return;
+    U sz = F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 2);
+    if (sz > KWID_LOG_MAX_BYTES) F(iSetFilePointer, U(*)(H, int, int *, U))(f, 0, 0, 0);
+    char b[240]; int p = 0;
+    b[p++] = '[';
+    char ts[12]; fmt_u_a(ts, F(iGetTickCount, U(*)(void))());
+    for (int i = 0; ts[i] && p < 220; i++) b[p++] = ts[i];
+    b[p++] = ']'; b[p++] = ' ';
+    for (int i = 0; tag[i] && p < 220; i++) b[p++] = tag[i];
+    b[p++] = '=';
+    if (wval) for (int i = 0; wval[i] && p < 236; i++) b[p++] = (wval[i] < 128 ? (char)wval[i] : '?');
+    b[p++] = '\r'; b[p++] = '\n';
+    U w = 0; F(iWriteFile, int(*)(H, const void *, U, U *, void *))(f, b, (U)p, &w, 0);
+    F(iCloseHandle, int(*)(H))(f);
+}
+
 static void show_vid_bar(int show) {
     if (!g_bar_hwnd) return;
     if (show) {
@@ -259,11 +278,28 @@ static void show_vid_bar(int show) {
     }
 }
 
+static int snurk_is_running(void) {
+    if (!g_snurk_proc) return 0;
+    U code = 0;
+    if (!F(iGetExitCodeProcess, int(*)(H, U *))(g_snurk_proc, &code)) return 0;
+    if (code == 259u /* STILL_ACTIVE */) return 1;
+    log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_EXIT_CODE", code);
+    F(iCloseHandle, int(*)(H))(g_snurk_proc);
+    g_snurk_proc = 0;
+    return 0;
+}
+
 static void close_snurk(void) {
-    H sp = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_SNURK, 0);
-    if (sp) {
-        F(iPostMessageW, int(*)(H, U, U, int))(sp, KWID_WM_CLOSE, 0, 0);
-        F(iSleep, void(*)(U))(320);
+    if (g_snurk_proc) {
+        U code = 0;
+        if (F(iGetExitCodeProcess, int(*)(H, U *))(g_snurk_proc, &code) && code == 259u) {
+            F(iTerminateProcess, int(*)(H, U))(g_snurk_proc, 0);
+            F(iWaitForSingleObject, U(*)(H, U))(g_snurk_proc, 800u);
+            log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_TERMINATED", 1);
+        }
+        F(iCloseHandle, int(*)(H))(g_snurk_proc);
+        g_snurk_proc = 0;
+        F(iSleep, void(*)(U))(180); /* allow waveOut DEV 0 to close cleanly */
     }
 }
 
@@ -275,9 +311,13 @@ static int launch_video(int idx) {
     if (idx < g_scroll) g_scroll = (idx / ROWS_PER_PAGE) * ROWS_PER_PAGE;
     else if (idx >= g_scroll + ROWS_PER_PAGE) g_scroll = (idx / ROWS_PER_PAGE) * ROWS_PER_PAGE;
 
-    ensure_audio_handoff();
+    /* Cleanly stop any running SnurkPlayer FIRST so DEV 0 is free */
+    g_playing_bar = 0;
+    show_vid_bar(0);
     close_snurk();
+    ensure_audio_handoff();
 
+    log_str_to(KWID_VIDEO_LOG_PATH, "VIDEO_LAUNCH_FILE", g_path[idx]);
     PROCINFO pi; memset(&pi, 0, sizeof(pi));
     int ok = F(iCreateProcessW, int(*)(const wchar_t *, const wchar_t *, void *, void *, int, U, void *, const wchar_t *, void *, PROCINFO *))(
         u"\\MD\\SnurkPlayer.exe", g_path[idx], 0, 0, 0, 0, 0, 0, 0, &pi
@@ -289,13 +329,26 @@ static int launch_video(int idx) {
         );
     }
     log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_LAUNCH_SNURK_OK", (U)ok);
-    if (ok) {
-        if (pi.proc) F(iCloseHandle, int(*)(H))(pi.proc);
+    if (ok && pi.proc) {
         if (pi.thread) F(iCloseHandle, int(*)(H))(pi.thread);
+        g_snurk_proc = pi.proc;
         wcpy(g_status, u"Playing: ", 96); wcat(g_status, g_name[idx], 96);
+        /* Hide VIDEO.EXE playlist so SnurkPlayer gets full focus & screen */
+        F(iShowWindow, int(*)(H, int))(g_hwnd, 0);
         g_playing_bar = 1;
-        F(iSleep, void(*)(U))(300);
-        show_vid_bar(1);
+        /* Wait briefly for SnurkPlayer to open its STATIC window before floating PREV/NEXT bar */
+        F(iSleep, void(*)(U))(650);
+        if (snurk_is_running()) {
+            log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_ALIVE_650MS", 1);
+            show_vid_bar(1);
+        } else {
+            /* SnurkPlayer exited immediately (unsupported codec / corrupt file / out of RAM) */
+            log_line_to(KWID_VIDEO_LOG_PATH, "VIDEO_SNURK_ALIVE_650MS", 0);
+            g_playing_bar = 0;
+            wcpy(g_status, u"Cannot play file - convert to 320x192 MP4 or MJPEG AVI!", 96);
+            F(iShowWindow, int(*)(H, int))(g_hwnd, 5);
+            F(iSetForegroundWindow, int(*)(H))(g_hwnd);
+        }
     } else {
         wcpy(g_status, u"SnurkPlayer.exe missing on \\MD\\ or Storage Card4\\KWID\\", 96);
         g_playing_bar = 0;
@@ -389,9 +442,9 @@ static void paint_all(H dc) {
             int active = (idx == g_cur_idx);
             draw_rr(30, ry, 740, ROW_H, 14, active ? 28 : 26, active ? 46 : 34, active ? 76 : 50, 245);
             draw_rr_border(30, ry, 740, ROW_H, 14, active ? 56 : 255, active ? 189 : 255, active ? 248 : 255, active ? 165 : 26);
-            int br = 37, bg = 99, bb = 235;
-            if (g_ext[idx] == 2) { br = 124; bg = 58; bb = 237; }
-            else if (g_ext[idx] == 3) { br = 16; bg = 160; bb = 128; }
+            int br = 29, bg = 78, bb = 216;
+            if (g_ext[idx] == 2) { br = 109; bg = 40; bb = 217; }
+            else if (g_ext[idx] == 3) { br = 5; bg = 150; bb = 105; }
             draw_rr(42, ry + 13, 56, 30, 8, br, bg, bb, 255);
             draw_rr(676, ry + 8, 82, 40, 12, 16, 185, 129, 250);
         }
@@ -410,8 +463,9 @@ static void paint_all(H dc) {
     draw_txt(g_memdc, g_fnt_mid, 28, 18, 112, 52, u"< Back", 0x00FFFFFFu, 0x25);
     draw_txt(g_memdc, g_fnt_big, 150, 14, 496, 30, u"KWID Cinema Player", 0x00FFFFFFu, 0x25);
     draw_txt(g_memdc, g_fnt_tiny, 150, 44, 496, 22,
-        g_dshow_ok ? u"For smooth fps: convert to 320x192 / 400x240 12-15fps Baseline MP4 (no HW codec)"
-                   : u"No HW video codec on LAN5200WR2 - use 320x192 12fps Baseline MP4 for smooth play",
+        g_status[0] ? g_status
+                    : (g_dshow_ok ? u"Convert HD/720p videos to 320x192 15fps MP4 or MJPEG AVI for smooth play"
+                                  : u"No HW video codec - convert to 320x192 15fps MP4 or MJPEG AVI"),
         0x0080D8FFu, 0x25);
     draw_txt(g_memdc, g_fnt_mid, 654, 18, 118, 52, u"Refresh", 0x00FFFFFFu, 0x25);
 
@@ -534,12 +588,16 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             else if (x >= 316 && x < 438) { if (g_cnt > 0) { g_cur_idx = (g_cur_idx + 1) % g_cnt; launch_video(g_cur_idx); } }
             else if (x >= 596 && x < 680) { if (g_scroll >= ROWS_PER_PAGE) g_scroll -= ROWS_PER_PAGE; else g_scroll = 0; }
             else if (x >= 688 && x < 774) { if (g_scroll + ROWS_PER_PAGE < g_cnt) g_scroll += ROWS_PER_PAGE; }
-            F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); return 0;
+            if (!g_playing_bar) F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            return 0;
         }
         if (y >= ROW_Y0 && y < ROW_Y0 + ROWS_PER_PAGE * ROW_STEP && x >= 30 && x < 770) {
             int row = (y - ROW_Y0) / ROW_STEP;
             int idx = g_scroll + row;
-            if (idx >= 0 && idx < g_cnt) { launch_video(idx); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+            if (idx >= 0 && idx < g_cnt) {
+                launch_video(idx);
+                if (!g_playing_bar) F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+            }
         }
         return 0;
     }
@@ -547,11 +605,14 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_RVC_CLS, 0);
         int on = (rvc != 0) && F(iIsWindowVisible, int(*)(H))(rvc);
         if (g_playing_bar) {
-            H sp = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(KWID_CLS_SNURK, 0);
-            if (!sp) {
-                /* User closed SnurkPlayer -> hide overlay bar & return cleanly to list! */
+            if (!snurk_is_running()) {
+                /* SnurkPlayer actually exited -> hide overlay bar & return cleanly to list! */
                 g_playing_bar = 0; show_vid_bar(0);
-                if (!on) { F(iShowWindow, int(*)(H, int))(h, 5); F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0); }
+                if (!on) {
+                    F(iShowWindow, int(*)(H, int))(h, 5);
+                    F(iSetForegroundWindow, int(*)(H))(h);
+                    F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+                }
             } else if (on) {
                 show_vid_bar(0);
             } else {
