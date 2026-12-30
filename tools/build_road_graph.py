@@ -43,12 +43,12 @@ NODES = [
     ("Sector 14 Hisar",     291529, 757098),  # 8
     ("Model Town Hisar",    291326, 757310),  # 9
     ("Urban Estate Hisar",  291367, 757435),  # 10
-    ("Satrod Kalan",        291180, 757880),  # 11
-    ("Mayyar NH-9",         291100, 758250),  # 12
+    ("Satrod Kalan",        291236, 757919),  # 11 (on NH-9)
+    ("Mayyar NH-9",         291088, 758341),  # 12 (on NH-9)
     ("Dabra Chowk",         291045, 757420),  # 13
     ("Gangwa",              290780, 757090),  # 14
-    ("Umra / MDR-108",      290980, 758780),  # 15
-    ("Hansi, Haryana",      290997, 759617),  # 16
+    ("Umra / MDR-108",      291010, 758820),  # 15 (on NH-9)
+    ("Hansi, Haryana",      290990, 759615),  # 16 (on NH-9)
     ("Barwala, Haryana",    293622, 759058),  # 17
     ("Agroha, Haryana",     293326, 756256),  # 18
     ("Sirsa, Haryana",      295349, 750290),  # 19
@@ -76,6 +76,18 @@ NODES = [
     ("Siwani",              289180, 756180),  # 41
     ("Narnaund",            292240, 761400),  # 42
     ("Bahadurgarh",         286920, 769350),  # 43
+    ("Satrod Khurd",        291288, 757780),  # 44 (on NH-9)
+    ("Hisar Cantt",         291170, 758120),  # 45 (on NH-9)
+    ("Kaimri",              290916, 757553),  # 46
+    ("Mirzapur",            291720, 758070),  # 47
+    ("Raipur",              291960, 757860),  # 48
+    ("Ladwa",               290606, 758070),  # 49 (on MDR-108)
+    ("Sultanpur",           290730, 758520),  # 50
+    ("Kharar Alipur",       290680, 758910),  # 51
+    ("Dhansu",              292210, 757510),  # 52
+    ("Talwandi Rana",       292160, 757970),  # 53
+    ("Azad Nagar",          291260, 757120),  # 54
+    ("Dabra Village",       290950, 757410),  # 55
 ]
 
 # Real road-network edges: (u, v, fallback_road_name)
@@ -91,29 +103,58 @@ EDGES = [
     (2, 5, "Station-NH52 Rd"),
     (2, 8, "Sector 14-Stn Rd"),
     (4, 8, "HAU-Sec14 Rd"),
+    (4, 54, "Azad Nagar Rd"),
     (7, 9, "Model Town Rd"),
     (7, 10, "Urban Estate Rd"),
     (7, 6, "Jindal Chowk Rd"),
     (9, 10, "Model-UE Rd"),
     (9, 13, "Dabra Chowk Rd"),
+    (9, 54, "Model-Azad Rd"),
     (10, 6, "UE-Jindal Rd"),
     (6, 13, "Tosham Rd"),
     (6, 11, "NH-9 / Delhi Rd"),
+    (6, 44, "NH-9 / Satrod"),
     (3, 11, "NH-9 / Bypass"),
-    (13, 14, "Rajgarh Rd / NH-52"),
+    (3, 48, "Raipur Rd"),
+    (3, 52, "NH-52 / Dhansu"),
+    (13, 55, "Dabra Rd"),
+    (55, 14, "Rajgarh Rd / NH-52"),
+    (55, 46, "Kaimri Rd"),
+    (54, 14, "Azad-Gangwa Rd"),
+    (46, 14, "Kaimri-Gangwa Rd"),
+    (46, 49, "Kaimri-Ladwa Rd"),
     (13, 40, "Hisar-Tosham Rd"),
     (14, 41, "Siwani / NH-52"),
-    # User's exact driving corridor (Satrod / Mayyar / Umra / MDR-108 / Hansi!)
+    # User's exact driving corridor (Satrod / Mayyar / Cantt / Ladwa / Umra / MDR-108 / Hansi!)
+    (44, 11, "NH-9 / Satrod"),
+    (44, 45, "Cantt Rd"),
+    (11, 45, "NH-9 / Cantt"),
     (11, 12, "NH-9 / Hisar-Hansi"),
+    (11, 46, "Satrod-Kaimri Rd"),
+    (11, 49, "MDR-108 / Ladwa"),
+    (45, 47, "Mirzapur Rd"),
+    (45, 12, "NH-9 / Mayyar"),
+    (47, 48, "Mirzapur-Raipur"),
+    (48, 53, "Talwandi Rd"),
+    (52, 53, "Dhansu-Talwandi"),
+    (49, 50, "MDR-108 / Sultanpur"),
+    (49, 12, "Ladwa-Mayyar Rd"),
+    (50, 12, "Sultanpur-Mayyar"),
+    (50, 51, "MDR-108 / Kharar"),
+    (51, 15, "Kharar-Umra Rd"),
     (12, 15, "NH-9 / Mayyar-Umra"),
     (15, 16, "NH-9 / Hansi Rd"),
     (12, 40, "MDR-108 / Tosham Rd"),
+    (49, 40, "Ladwa-Tosham Rd"),
+    (50, 40, "MDR-108 / Tosham"),
     (15, 40, "Umra-Tosham Rd"),
     (16, 40, "Hansi-Tosham Rd"),
     (16, 42, "Hansi-Narnaund Rd"),
     (16, 21, "Hansi-Bhiwani Rd"),
     (16, 38, "NH-9 / Mundhal"),
     (16, 17, "Hansi-Barwala Rd"),
+    (53, 17, "Barwala Rd"),
+    (52, 17, "NH-52 / Barwala"),
     # Regional Haryana highways
     (3, 17, "NH-52 / Barwala Rd"),
     (1, 17, "NH-52 / Barwala Rd"),
@@ -160,7 +201,7 @@ def pt_seg_dist(px, py, ax, ay, bx, by):
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
-def rdp_simplify(pts, eps_e4, max_pts=36):
+def rdp_simplify(pts, eps_e4, max_pts=48):
     if len(pts) <= 2:
         return pts
     def _rdp(arr, eps):
@@ -182,7 +223,7 @@ def rdp_simplify(pts, eps_e4, max_pts=36):
     out = _rdp(pts, eps_e4)
     eps = eps_e4
     while len(out) > max_pts:
-        eps *= 1.35
+        eps *= 1.3
         out = _rdp(pts, eps)
     return out
 
@@ -193,7 +234,7 @@ def fetch_osrm_edge(lat1, lon1, lat2, lon2, fallback_name):
         f"{lon1/1e4:.5f},{lat1/1e4:.5f};{lon2/1e4:.5f},{lat2/1e4:.5f}"
         f"?overview=full&geometries=geojson&steps=true"
     )
-    req = urllib.request.Request(url, headers={"User-Agent": "KwidWinCEMod/6.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "KwidWinCEMod/8.0"})
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=12) as resp:
@@ -202,7 +243,7 @@ def fetch_osrm_edge(lat1, lon1, lat2, lon2, fallback_name):
                 rt = d["routes"][0]
                 coords = rt["geometry"]["coordinates"]
                 pts = [(int(round(lat * 1e4)), int(round(lon * 1e4))) for lon, lat in coords]
-                # Ensure exact endpoints match nodes
+                # Ensure exact endpoints match snapped nodes
                 pts[0] = (lat1, lon1)
                 pts[-1] = (lat2, lon2)
                 dist_x10 = max(1, int(round(rt["distance"] / 100.0)))
@@ -217,9 +258,9 @@ def fetch_osrm_edge(lat1, lon1, lat2, lon2, fallback_name):
                         best_len = s["distance"]
                         best_name = label
                 road = best_name if (best_name and len(best_name) >= 2 and all(ord(c) < 128 for c in best_name)) else fallback_name
-                # Simplify curve points proportionally to route length
-                eps = 8 if dist_x10 < 100 else (25 if dist_x10 < 500 else 80)
-                simp = rdp_simplify(pts, eps, max_pts=32)
+                # Keep crisp road curves (eps=2 ~20m locally, eps=12 regional, eps=50 national)
+                eps = 2 if dist_x10 < 200 else (12 if dist_x10 < 600 else 50)
+                simp = rdp_simplify(pts, eps, max_pts=48)
                 return dist_x10, dur_min, road[:23], simp
         except Exception as e:
             print(f"  retry {attempt+1}: {e}")

@@ -40,7 +40,7 @@ enum {
     iDeleteDC, iDeleteObject,
     iCreateFontIndirectW, iSetBkMode, iSetTextColor, iDrawTextW,
     iPeekMessageW, iTranslateMessage, iDispatchMessageW, iPostQuitMessage,
-    iSetTimer, iKillTimer, iSetCapture, iReleaseCapture, iSleep,
+    iSetTimer, iKillTimer, iSetCapture, iReleaseCapture, iSleep, iGetTickCount,
 };
 
 #define F(i, T) ((T)IAT[i])
@@ -76,25 +76,28 @@ typedef struct { H proc, thread; U pid, tid; } PROCINFO;
 
 #define SCR_W 800
 #define SCR_H 480
-#define MAX_TILES 256
-#define CACHE_SLOTS 16
+#define MAX_TILES 1024
+#define CACHE_SLOTS 24
 #define MAX_TRAIL 128
+#define MAX_PLACES 128
 
-/* Offline road graph limits (matches tools/build_road_graph.py) */
-#define MAX_RNODES 64
-#define MAX_REDGES 96
-#define MAX_RPTS   1600
-#define MAX_PATH_E 48
+/* Offline road graph limits (generous headroom for custom user roads.pak!) */
+#define MAX_RNODES 128
+#define MAX_REDGES 256
+#define MAX_RPTS   4096
+#define MAX_PATH_E 64
 
 typedef struct { u16 z, x, y, pad; U off, len; } TileIdx;
 typedef struct { int valid, z, x, y; U age; u16 pal[256]; u8 px[65536]; } CacheSlot;
 typedef struct { const char *name; int lat_e4, lon_e4; } Place;
+typedef struct { char name[32]; int lat_e4, lon_e4; } DynPlace;
 
 typedef struct { int lat, lon; char name[32]; } RNode;
 typedef struct { u16 u, v, dist_x10, dur_min, pt_off, pt_cnt; char road[24]; } REdge;
 
-/* Offline Search Database — Hisar landmarks + Haryana junctions + major Indian cities */
-static const Place g_places[] = {
+/* Built-in Search Database — Hisar landmarks + Haryana junctions + major Indian cities
+ * Plus up to 64 custom user entries loaded from \MD\KWID\MAP\places.txt (Name,lat,lon)! */
+static const Place g_builtin_places[] = {
     { "Hisar Center",        291492, 757217 },
     { "Hisar Bus Stand",     291605, 757367 },
     { "Hisar Railway Stn",   291696, 757229 },
@@ -106,10 +109,22 @@ static const Place g_places[] = {
     { "Sector 14 Hisar",     291529, 757098 },
     { "Model Town Hisar",    291326, 757310 },
     { "Urban Estate Hisar",  291367, 757435 },
+    { "Azad Nagar Hisar",    291260, 757120 },
     { "Satrod Kalan",        291180, 757880 },
+    { "Satrod Khurd",        291290, 757760 },
+    { "Hisar Cantt",         291430, 758150 },
     { "Mayyar NH-9",         291100, 758250 },
     { "Dabra Chowk",         291045, 757420 },
+    { "Dabra Village",       290950, 757410 },
+    { "Kaimri",              290900, 757540 },
     { "Gangwa",              290780, 757090 },
+    { "Ladwa",               290610, 758070 },
+    { "Mirzapur",            291720, 758070 },
+    { "Raipur",              291960, 757860 },
+    { "Sultanpur",           290730, 758520 },
+    { "Kharar Alipur",       290680, 758910 },
+    { "Dhansu",              292210, 757510 },
+    { "Talwandi Rana",       292160, 757970 },
     { "Umra / MDR-108",      290980, 758780 },
     { "Hansi, Haryana",      290997, 759617 },
     { "Barwala, Haryana",    293622, 759058 },
@@ -159,13 +174,16 @@ static const Place g_places[] = {
     { "Chennai",             130827, 802707 },
     { "Kochi",                99312, 762673 },
 };
-#define NUM_PLACES ((int)(sizeof(g_places) / sizeof(g_places[0])))
+#define NUM_BUILTIN_PLACES ((int)(sizeof(g_builtin_places) / sizeof(g_builtin_places[0])))
+static DynPlace g_places[MAX_PLACES];
+static int g_place_cnt = 0;
 
-static const int g_zooms[5] = { 5, 7, 10, 12, 14 };
+static const int g_zooms[6] = { 5, 7, 10, 12, 13, 14 };
 static int g_zidx = 3; /* Start at Z12 Hisar District */
 static int g_follow = 1;
 static int g_has_fix = 0;
 static int g_pin_mode = 0;
+static int g_pin_pending = 0;   /* 1 = pin dropped on map, awaiting GO press! */
 static int g_search_mode = 0;
 static char g_query[20];
 static int g_qlen = 0;
@@ -179,6 +197,8 @@ static char g_dest_name[28];
 
 static int g_speed_kmh = 0, g_heading = 0, g_sats = 0, g_baud_found = 0;
 static int g_trail_lat[MAX_TRAIL], g_trail_lon[MAX_TRAIL], g_trail_cnt = 0, g_trail_head = 0;
+static U g_last_tap_tick = 0;
+static int g_last_tap_x = 0, g_last_tap_y = 0, g_did_drag = 0;
 
 /* Loaded offline road graph */
 static RNode g_rnodes[MAX_RNODES];
@@ -193,6 +213,7 @@ static u8  g_route_rev[MAX_PATH_E];
 static int g_route_ecnt = 0;
 static int g_route_dist_x10 = 0;
 static int g_route_dur_min = 0;
+static int g_snap_s_d10 = 0, g_snap_d_d10 = 0;
 static char g_route_via[48];
 
 static TileIdx g_idx[MAX_TILES];
@@ -243,24 +264,35 @@ static void scpy(char *d, const char *s, int m) {
     int i = 0; while (s[i] && i < m - 1) { d[i] = s[i]; i++; } d[i] = 0;
 }
 
-/* Compute REAL shortest-path road route using Dijkstra over g_redges */
+/* Compute REAL shortest-path road route using Dijkstra over g_redges,
+ * with strict snap-distance & detour-ratio guards so local off-graph trips
+ * NEVER shoot straight off-screen to a distant highway node! */
 static void compute_route(void) {
     g_route_ok = 0;
     g_route_ecnt = 0;
     g_route_dist_x10 = 0;
     g_route_dur_min = 0;
+    g_snap_s_d10 = 0;
+    g_snap_d_d10 = 0;
     g_route_via[0] = 0;
-    if (!g_dest_on || g_rnode_cnt == 0 || g_redge_cnt == 0) return;
+    if (!g_dest_on) return;
+
+    int direct_d10 = calc_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon, 0);
+    if (g_rnode_cnt == 0 || g_redge_cnt == 0) {
+        g_route_dist_x10 = direct_d10;
+        g_route_dur_min = (direct_d10 * 6) / 45; if (g_route_dur_min < 1) g_route_dur_min = 1;
+        scpy(g_route_via, "Direct (no roads.pak)", sizeof(g_route_via));
+        return;
+    }
 
     int sd = 0, dd = 0;
     int s = nearest_rnode(g_gps_lat, g_gps_lon, &sd);
     int t = nearest_rnode(g_dest_lat, g_dest_lon, &dd);
-    if (s < 0 || t < 0 || s == t || sd > 600 || dd > 600) {
-        /* Far outside covered Haryana/North India highway graph -> honest direct distance */
-        g_route_dist_x10 = calc_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon, 0);
-        g_route_dur_min = (g_route_dist_x10 * 6) / 45;
-        if (g_route_dur_min < 1) g_route_dur_min = 1;
-        scpy(g_route_via, "Direct (outside graph)", sizeof(g_route_via));
+    int max_snap = (direct_d10 <= 120) ? 35 : 150; /* 3.5 km for local, 15 km for highway */
+    if (s < 0 || t < 0 || s == t || sd > max_snap || dd > max_snap) {
+        g_route_dist_x10 = direct_d10;
+        g_route_dur_min = (direct_d10 * 6) / 40; if (g_route_dur_min < 1) g_route_dur_min = 1;
+        scpy(g_route_via, "Direct (off road graph)", sizeof(g_route_via));
         return;
     }
 
@@ -292,19 +324,31 @@ static void compute_route(void) {
         tmp_r[n] = prev_rev[cur];
         n++;
     }
+    int rdist = 0, rdur = 0;
     for (int i = 0; i < n; i++) {
         int ei = tmp_e[n - 1 - i];
         g_route_edges[i] = ei;
         g_route_rev[i] = tmp_r[n - 1 - i];
-        g_route_dist_x10 += g_redges[ei].dist_x10;
-        g_route_dur_min += g_redges[ei].dur_min;
+        rdist += g_redges[ei].dist_x10;
+        rdur += g_redges[ei].dur_min;
+    }
+    int total_d10 = rdist + sd + dd;
+    /* Reject absurd detours (local <=12 km: max 1.6x + 1.5 km; highway: max 2.5x + 3 km) */
+    int max_detour = (direct_d10 <= 120) ? ((direct_d10 * 16) / 10 + 15) : ((direct_d10 * 25) / 10 + 30);
+    if (total_d10 > max_detour) {
+        g_route_dist_x10 = direct_d10;
+        g_route_dur_min = (direct_d10 * 6) / 40; if (g_route_dur_min < 1) g_route_dur_min = 1;
+        scpy(g_route_via, "Direct (off road graph)", sizeof(g_route_via));
+        return;
     }
     g_route_ecnt = n;
-    g_route_dist_x10 += sd + dd;
-    g_route_dur_min += (sd + dd) * 6 / 35;
+    g_route_dist_x10 = total_d10;
+    g_route_dur_min = rdur + (sd + dd) * 6 / 35;
     if (g_route_dur_min < 1) g_route_dur_min = 1;
+    g_snap_s_d10 = sd;
+    g_snap_d_d10 = dd;
 
-    /* Build crisp "Via NH-9 > MDR-108" label using longest / first distinct road names */
+    /* Build crisp "Via NH9 > MDR108" label using first distinct road names */
     int p = 0;
     const char *vpref = "Via ";
     while (*vpref && p < 46) g_route_via[p++] = *vpref++;
@@ -330,7 +374,8 @@ static void auto_frame_route(void) {
     g_cam_lat = (g_gps_lat + g_dest_lat) / 2;
     g_cam_lon = (g_gps_lon + g_dest_lon) / 2;
     int d10 = calc_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon, 0);
-    if (d10 < 50) g_zidx = 4;        /* < 5 km -> Z14 streets */
+    if (d10 < 50) g_zidx = 5;        /* < 5 km -> Z14 streets */
+    else if (d10 < 120) g_zidx = 4;  /* < 12 km -> Z13 village roads */
     else if (d10 < 280) g_zidx = 3;  /* < 28 km -> Z12 Hisar district */
     else if (d10 < 1200) g_zidx = 2; /* < 120 km -> Z10 regional */
     else if (d10 < 6000) g_zidx = 1; /* < 600 km -> Z7 North India */
@@ -414,46 +459,51 @@ static void draw_line_rad(int x0, int y0, int x1, int y1, int rad, int r, int g,
     }
 }
 
+/* 2^22-scaled Web Mercator LUT -> 1 px precision even at Z14 (fixes 20-35 px route drift!) */
 static const int merc_lut[41] = {
-    32768, 32586, 32404, 32222, 32039, 31857, 31674, 31491, 31307, 31123,
-    30938, 30753, 30567, 30381, 30194, 30006, 29817, 29627, 29436, 29244,
-    29051, 28856, 28661, 28464, 28265, 28065, 27864, 27660, 27455, 27248,
-    27039, 26827, 26614, 26398, 26180, 25959, 25735, 25509, 25279, 25046,
-    24811
+    2097152, 2085501, 2073846, 2062183, 2050511, 2038824, 2027119, 2015392,
+    2003641, 1991861, 1980048, 1968198, 1956308, 1944374, 1932392, 1920358,
+    1908267, 1896116, 1883899, 1871614, 1859254, 1846815, 1834292, 1821681,
+    1808977, 1796173, 1783264, 1770245, 1757110, 1743852, 1730466, 1716944,
+    1703279, 1689464, 1675492, 1661355, 1647043, 1632549, 1617863, 1602976,
+    1587876,
 };
 
 static void latlon_to_world_px(int lat_e4, int lon_e4, int z, int *ox, int *oy) {
-    int lon_m = (lon_e4 + 1800000) / 10;
-    int per_tile = 360000, rem = lon_m, tx = 0;
+    int lon_m = lon_e4 + 1800000;
+    int per_tile = 3600000, rem = lon_m, tx = 0;
     for (int i = 0; i < z; i++) {
         tx <<= 1; rem <<= 1;
         if (rem >= per_tile) { rem -= per_tile; tx |= 1; }
     }
-    *ox = (tx << 8) + (rem * 256) / per_tile;
+    *ox = (tx << 8) + (int)(((U)rem << 8) / (U)per_tile);
 
     int d = lat_e4 / 10000, f = lat_e4 % 10000;
-    if (d < 0) { d = 0; f = 0; } if (d >= 40) { d = 39; f = 9999; }
+    if (d < 0) { d = 0; f = 0; }
+    if (d >= 40) { d = 39; f = 9999; }
     int m = merc_lut[d] + ((merc_lut[d + 1] - merc_lut[d]) * f) / 10000;
     int ry = m, ty = 0;
     for (int i = 0; i < z; i++) {
         ty <<= 1; ry <<= 1;
-        if (ry >= 65536) { ry -= 65536; ty |= 1; }
+        if (ry >= 4194304) { ry -= 4194304; ty |= 1; }
     }
-    *oy = (ty << 8) + (ry >> 8);
+    *oy = (ty << 8) + (ry >> 14);
 }
 
 static void world_px_to_latlon(int wx, int wy, int z, int *lat_e4, int *lon_e4) {
     int total = 256 << z;
-    if (wx < 0) wx = 0; if (wx >= total) wx = total - 1;
-    if (wy < 0) wy = 0; if (wy >= total) wy = total - 1;
-    int lon_m = 0, step = 360000;
+    if (wx < 0) wx = 0;
+    if (wx >= total) wx = total - 1;
+    if (wy < 0) wy = 0;
+    if (wy >= total) wy = total - 1;
+    int lon_m = 0, step = 3600000;
     for (int b = z + 7; b >= 0; b--) {
         step >>= 1;
         if (wx & (1 << b)) lon_m += step;
     }
-    *lon_e4 = lon_m * 10 - 1800000;
+    *lon_e4 = lon_m - 1800000;
 
-    int m = 0, st = 65536;
+    int m = 0, st = 4194304;
     for (int b = z + 7; b >= 0; b--) {
         st >>= 1;
         if (wy & (1 << b)) m += st;
@@ -526,7 +576,7 @@ static void draw_nav_arrow(int cx, int cy, int deg) {
 
 static void update_search(void) {
     g_match_cnt = 0;
-    for (int i = 0; i < NUM_PLACES && g_match_cnt < 5; i++) {
+    for (int i = 0; i < g_place_cnt && g_match_cnt < 5; i++) {
         int match = (g_qlen == 0);
         if (!match) {
             const char *s = g_places[i].name;
@@ -547,14 +597,31 @@ static void update_search(void) {
 }
 
 static void select_place(int place_idx) {
-    if (place_idx < 0 || place_idx >= NUM_PLACES) return;
-    const Place *pl = &g_places[place_idx];
+    if (place_idx < 0 || place_idx >= g_place_cnt) return;
+    const DynPlace *pl = &g_places[place_idx];
     g_dest_on = 1; g_dest_lat = pl->lat_e4; g_dest_lon = pl->lon_e4;
     scpy(g_dest_name, pl->name, 28);
     g_search_mode = 0;
     g_pin_mode = 0;
+    g_pin_pending = 0;
     compute_route();
     auto_frame_route();
+}
+
+static void draw_line_dashed(int x0, int y0, int x1, int y1, int rad, int r, int g, int b, int a) {
+    if ((x0 < -60 && x1 < -60) || (x0 > SCR_W + 60 && x1 > SCR_W + 60)) return;
+    if ((y0 < -60 && y1 < -60) || (y0 > SCR_H + 60 && y1 > SCR_H + 60)) return;
+    int dx = x1 - x0; if (dx < 0) dx = -dx;
+    int dy = y1 - y0; if (dy < 0) dy = -dy;
+    int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    int err = dx - dy, step = 0;
+    for (int g0 = 0; g0 < 1600; g0++) {
+        if ((step++ / 8) % 2 == 0) fill_circle(x0, y0, rad, r, g, b, a);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = err << 1;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx)  { err += dx; y0 += sy; }
+    }
 }
 
 static void draw_route_layer(int z, int left, int top) {
@@ -564,9 +631,32 @@ static void draw_route_layer(int z, int left, int top) {
     int dx, dy; latlon_to_world_px(g_dest_lat, g_dest_lon, z, &dx, &dy);
     int ex = dx - left, ey = dy - top;
 
+    if (g_pin_pending) {
+        /* Preview pin dropped — waiting for user to tap GO */
+        fill_circle(ex, ey, 22, 245, 158, 11, 65);
+        fill_circle(ex, ey, 11, 245, 158, 11, 255);
+        fill_circle(ex, ey, 5,  255, 255, 255, 255);
+        return;
+    }
+
     if (g_route_ok && g_route_ecnt > 0) {
-        /* Pass 1: dark casing outline for ultra-crisp road contrast */
-        int px = mx, py = my;
+        /* Find first & last graph vertex screen coordinates */
+        const REdge *fe = &g_redges[g_route_edges[0]];
+        int fidx = g_route_rev[0] ? (fe->pt_off + fe->pt_cnt - 1) : fe->pt_off;
+        int fx, fy; latlon_to_world_px(g_rlat[fidx], g_rlon[fidx], z, &fx, &fy);
+        fx -= left; fy -= top;
+
+        const REdge *le = &g_redges[g_route_edges[g_route_ecnt - 1]];
+        int lidx = g_route_rev[g_route_ecnt - 1] ? le->pt_off : (le->pt_off + le->pt_cnt - 1);
+        int lx, ly; latlon_to_world_px(g_rlat[lidx], g_rlon[lidx], z, &lx, &ly);
+        lx -= left; ly -= top;
+
+        /* Dotted approach connectors if off-node (>0.5 km) so driver sees honest snap */
+        if (g_snap_s_d10 > 5) draw_line_dashed(mx, my, fx, fy, 2, 251, 191, 36, 220);
+        else                  draw_line_rad(mx, my, fx, fy, 3, 56, 189, 248, 255);
+
+        /* Pass 1: dark casing outline for crisp road contrast */
+        int px = fx, py = fy;
         for (int i = 0; i < g_route_ecnt; i++) {
             const REdge *e = &g_redges[g_route_edges[i]];
             int rev = g_route_rev[i];
@@ -578,10 +668,8 @@ static void draw_route_layer(int z, int left, int top) {
                 px = sx; py = sy;
             }
         }
-        draw_line_rad(px, py, ex, ey, 5, 10, 26, 48, 220);
-
-        /* Pass 2: vibrant glowing Apple/Google Navigation blue-cyan ribbon! */
-        px = mx; py = my;
+        /* Pass 2: vibrant glowing blue-cyan road ribbon */
+        px = fx; py = fy;
         for (int i = 0; i < g_route_ecnt; i++) {
             const REdge *e = &g_redges[g_route_edges[i]];
             int rev = g_route_rev[i];
@@ -593,16 +681,60 @@ static void draw_route_layer(int z, int left, int top) {
                 px = sx; py = sy;
             }
         }
-        draw_line_rad(px, py, ex, ey, 3, 56, 189, 248, 255);
+        if (g_snap_d_d10 > 5) draw_line_dashed(lx, ly, ex, ey, 2, 251, 191, 36, 220);
+        else                  draw_line_rad(lx, ly, ex, ey, 3, 56, 189, 248, 255);
     } else {
-        draw_line_rad(mx, my, ex, ey, 4, 10, 26, 48, 200);
-        draw_line_rad(mx, my, ex, ey, 2, 251, 146, 60, 235);
+        draw_line_dashed(mx, my, ex, ey, 2, 251, 146, 60, 235);
     }
 
     /* Crisp glowing destination pin */
     fill_circle(ex, ey, 16, 249, 115, 22, 65);
     fill_circle(ex, ey, 9,  249, 115, 22, 255);
     fill_circle(ex, ey, 4,  255, 255, 255, 255);
+}
+
+/* Draw exact tile (z, tx, ty), or smoothly upscale closest parent tile if missing -> ZERO black holes! */
+static void draw_tile_or_fallback(int z, int tx, int ty, int left, int top) {
+    int dx0 = (tx << 8) - left, dy0 = (ty << 8) - top;
+    int sx0 = dx0 < 0 ? -dx0 : 0, sy0 = dy0 < 0 ? -dy0 : 0;
+    int sx1 = dx0 + 256 > SCR_W ? SCR_W - dx0 : 256;
+    int sy1 = dy0 + 256 > SCR_H ? SCR_H - dy0 : 256;
+    if (sx0 >= sx1 || sy0 >= sy1) return;
+
+    CacheSlot *t = get_tile(z, tx, ty);
+    if (t) {
+        for (int sy = sy0; sy < sy1; sy++) {
+            u16 *dst = &g_fb[(dy0 + sy) * SCR_W + dx0 + sx0];
+            const u8 *src = &t->px[(sy << 8) + sx0];
+            const u16 *pal = t->pal;
+            for (int sx = sx0; sx < sx1; sx++) *dst++ = pal[*src++];
+        }
+        return;
+    }
+    /* Walk up zoom levels to find nearest parent tile & upscale cleanly */
+    for (int zi = g_zidx - 1; zi >= 0; zi--) {
+        int pz = g_zooms[zi];
+        int shift = z - pz;
+        if (shift <= 0 || shift > 8) continue;
+        int ptx = tx >> shift, pty = ty >> shift;
+        CacheSlot *pt = get_tile(pz, ptx, pty);
+        if (!pt) continue;
+        int sub = 1 << shift;
+        int ox = (tx & (sub - 1)) * (256 >> shift);
+        int oy = (ty & (sub - 1)) * (256 >> shift);
+        const u16 *pal = pt->pal;
+        for (int sy = sy0; sy < sy1; sy++) {
+            int psy = oy + (sy >> shift);
+            if ((U)psy >= 256u) continue;
+            u16 *dst = &g_fb[(dy0 + sy) * SCR_W + dx0 + sx0];
+            const u8 *row = &pt->px[psy << 8];
+            for (int sx = sx0; sx < sx1; sx++) {
+                int psx = ox + (sx >> shift);
+                *dst++ = pal[row[psx & 255]];
+            }
+        }
+        return;
+    }
 }
 
 static void compose_map(void) {
@@ -615,22 +747,9 @@ static void compose_map(void) {
     int cx, cy; latlon_to_world_px(g_cam_lat, g_cam_lon, z, &cx, &cy);
     int left = cx - SCR_W / 2, top = cy - SCR_H / 2;
 
-    for (int ty = top >> 8; ty <= (top + SCR_H) >> 8; ty++) {
-        for (int tx = left >> 8; tx <= (left + SCR_W) >> 8; tx++) {
-            CacheSlot *t = get_tile(z, tx, ty);
-            if (!t) continue;
-            int dx0 = (tx << 8) - left, dy0 = (ty << 8) - top;
-            int sx0 = dx0 < 0 ? -dx0 : 0, sy0 = dy0 < 0 ? -dy0 : 0;
-            int sx1 = dx0 + 256 > SCR_W ? SCR_W - dx0 : 256;
-            int sy1 = dy0 + 256 > SCR_H ? SCR_H - dy0 : 256;
-            for (int sy = sy0; sy < sy1; sy++) {
-                u16 *dst = &g_fb[(dy0 + sy) * SCR_W + dx0 + sx0];
-                const u8 *src = &t->px[(sy << 8) + sx0];
-                const u16 *pal = t->pal;
-                for (int sx = sx0; sx < sx1; sx++) *dst++ = pal[*src++];
-            }
-        }
-    }
+    for (int ty = top >> 8; ty <= (top + SCR_H) >> 8; ty++)
+        for (int tx = left >> 8; tx <= (left + SCR_W) >> 8; tx++)
+            draw_tile_or_fallback(z, tx, ty, left, top);
 
     /* Breadcrumb trail */
     if (g_trail_cnt > 1) {
@@ -660,7 +779,8 @@ static void compose_map(void) {
 
         if (g_dest_on) {
             draw_rr(464, 14, 320, 84, 18, 16, 20, 28, 232);
-            draw_rr_border(464, 14, 320, 84, 18, 56, 189, 248, 105);
+            if (g_pin_pending) draw_rr_border(464, 14, 320, 84, 18, 251, 191, 36, 155);
+            else               draw_rr_border(464, 14, 320, 84, 18, 56, 189, 248, 105);
         } else {
             draw_rr(622, 14, 162, 38, 16, 16, 20, 28, 222);
             draw_rr_border(622, 14, 162, 38, 16, 255, 255, 255, 42);
@@ -676,7 +796,8 @@ static void compose_map(void) {
         draw_rr(364, 421, 110, 38, 15, g_follow ? 14 : 255, g_follow ? 116 : 255, g_follow ? 144 : 255, g_follow ? 220 : 24);
         draw_rr(482, 421, 78,  38, 15, 255, 255, 255, 24);
         draw_rr(568, 421, 78,  38, 15, 255, 255, 255, 24);
-        draw_rr(654, 421, 120, 38, 15, g_dest_on ? 190 : 255, g_dest_on ? 52 : 255, g_dest_on ? 68 : 255, g_dest_on ? 205 : 24);
+        if (g_pin_pending) draw_rr(654, 421, 120, 38, 15, 16, 160, 128, 245);
+        else               draw_rr(654, 421, 120, 38, 15, g_dest_on ? 190 : 255, g_dest_on ? 52 : 255, g_dest_on ? 68 : 255, g_dest_on ? 205 : 24);
     } else {
         /* FULL clean Search Modal — hides background HUD completely (ZERO text overlap!) */
         draw_rr(0, 0, SCR_W, SCR_H, 0, 10, 12, 18, 210);
@@ -743,8 +864,62 @@ static U rd_u16(const u8 *b) { return (U)b[0] | ((U)b[1] << 8); }
 static U rd_u32(const u8 *b) { return (U)b[0] | ((U)b[1] << 8) | ((U)b[2] << 16) | ((U)b[3] << 24); }
 static int rd_i32(const u8 *b) { return (int)rd_u32(b); }
 
+static int parse_dec_e4(const char *s) {
+    int sgn = 1; while (*s == ' ' || *s == '\t') s++;
+    if (*s == '-') { sgn = -1; s++; }
+    int ip = 0, fp = 0, mul = 1000;
+    while (*s >= '0' && *s <= '9') { ip = ip * 10 + (*s - '0'); s++; }
+    if (*s == '.') { s++; while (*s >= '0' && *s <= '9' && mul >= 1) { fp += (*s - '0') * mul; mul /= 10; s++; } }
+    return sgn * (ip * 10000 + fp);
+}
+
+static void load_places_init(void) {
+    g_place_cnt = 0;
+    for (int i = 0; i < NUM_BUILTIN_PLACES && g_place_cnt < MAX_PLACES; i++) {
+        scpy(g_places[g_place_cnt].name, g_builtin_places[i].name, 32);
+        g_places[g_place_cnt].lat_e4 = g_builtin_places[i].lat_e4;
+        g_places[g_place_cnt].lon_e4 = g_builtin_places[i].lon_e4;
+        g_place_cnt++;
+    }
+    char buf[8192]; U got = 0;
+#ifdef HOST_PREVIEW
+    FILE *pf = fopen("dist/KWID/MAP/places.txt", "rb");
+    if (!pf) return;
+    got = (U)fread(buf, 1, sizeof(buf) - 1, pf);
+    fclose(pf);
+#else
+    H pf = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\MD\\KWID\\MAP\\places.txt", 0x80000000u, 1, 0, 3, 0, 0);
+    if (pf == (H)-1)
+        pf = F(iCreateFileW, H(*)(const wchar_t *, U, U, void *, U, U, H))(u"\\Storage Card4\\KWID\\MAP\\places.txt", 0x80000000u, 1, 0, 3, 0, 0);
+    if (pf == (H)-1) return;
+    F(iReadFile, int(*)(H, void *, U, U *, void *))(pf, buf, sizeof(buf) - 1, &got, 0);
+    F(iCloseHandle, int(*)(H))(pf);
+#endif
+    buf[got] = 0;
+    char *p = buf;
+    while (*p && g_place_cnt < MAX_PLACES) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!*p) break;
+        if (*p == '#') { while (*p && *p != '\n') p++; continue; }
+        char *c1 = p; while (*c1 && *c1 != ',' && *c1 != '\n' && *c1 != '\r') c1++;
+        if (*c1 != ',') { p = c1; continue; }
+        *c1 = 0;
+        char *c2 = c1 + 1; while (*c2 && *c2 != ',' && *c2 != '\n' && *c2 != '\r') c2++;
+        if (*c2 != ',') { p = c2; continue; }
+        *c2 = 0;
+        int lat = parse_dec_e4(c1 + 1), lon = parse_dec_e4(c2 + 1);
+        if (p[0] && lat > 60000 && lat < 380000 && lon > 670000 && lon < 980000) {
+            scpy(g_places[g_place_cnt].name, p, 32);
+            g_places[g_place_cnt].lat_e4 = lat;
+            g_places[g_place_cnt].lon_e4 = lon;
+            g_place_cnt++;
+        }
+        p = c2 + 1; while (*p && *p != '\n') p++;
+    }
+}
+
 static void load_roads_init(void) {
-    u8 buf[16384]; U got = 0;
+    static u8 buf[32768]; U got = 0;
 #ifdef HOST_PREVIEW
     FILE *rf = fopen("dist/KWID/MAP/roads.pak", "rb");
     if (!rf) return;
@@ -800,19 +975,26 @@ static void load_roads_init(void) {
 #ifdef HOST_PREVIEW
 int main(int argc, char **argv) {
     open_pak_init();
+    load_places_init();
     load_roads_init();
-    /* Test from user's REAL car location near MDR-108 / Satrod (29.10, 75.81)! */
-    g_gps_lat = 291010; g_gps_lon = 758100;
-    g_cam_lat = 291010; g_cam_lon = 758100;
-    g_has_fix = 1; g_sats = 8; g_heading = 285;
+    /* Test from user's REAL car location near Satrod/MDR-108 (29.105, 75.808)! */
+    g_gps_lat = 291050; g_gps_lon = 758080;
+    g_cam_lat = 291050; g_cam_lon = 758080;
+    g_has_fix = 1; g_sats = 5; g_heading = 285;
     if (argc > 1 && strcmp(argv[1], "search") == 0) {
         g_search_mode = 1; strcpy(g_query, "HI"); g_qlen = 2; update_search();
     } else if (argc > 1 && strcmp(argv[1], "hansi") == 0) {
-        select_place(16); /* Hansi, Haryana */
+        select_place(28); /* Hansi, Haryana */
     } else if (argc > 1 && strcmp(argv[1], "hisar") == 0) {
         select_place(0); /* Hisar Center */
-    } else if (argc > 1 && strcmp(argv[1], "delhi") == 0) {
-        select_place(29); /* New Delhi */
+    } else if (argc > 1 && strcmp(argv[1], "local_pin") == 0) {
+        /* Test short pin drop matching photo-5.jpg (west of Satrod near MDR-108)! */
+        g_dest_on = 1; g_dest_lat = 291140; g_dest_lon = 757760;
+        scpy(g_dest_name, "Selected Pin", 28);
+        compute_route();
+        auto_frame_route();
+    } else if (argc > 1 && strcmp(argv[1], "z14_satrod") == 0) {
+        g_zidx = 5; g_cam_lat = 291180; g_cam_lon = 757880;
     }
     printf("roads: %d nodes, %d edges, %d pts | route_ok=%d dist=%.1fkm dur=%dm via='%s'\n",
            g_rnode_cnt, g_redge_cnt, g_rpt_cnt, g_route_ok, g_route_dist_x10/10.0, g_route_dur_min, g_route_via);
@@ -942,24 +1124,37 @@ static void paint_all(H dc) {
         draw_txt(g_memdc, g_fnt_tiny, 28, 86, 126, 16, sat, 0x00B8C2CCu, 0x24);
 
         if (g_dest_on) {
-            int dir = 0;
-            int d10 = g_route_ok ? g_route_dist_x10 : calc_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon, &dir);
-            int eta = g_route_ok ? g_route_dur_min : ((d10 * 6) / (g_speed_kmh > 15 ? g_speed_kmh * 10 : 450));
-            if (eta < 1) eta = 1;
-            wchar_t dn[32], info[48], viaw[52], num[10];
-            a2w(dn, g_dest_name, 32);
-            draw_txt(g_memdc, g_fnt_lbl, 480, 22, 290, 22, dn, 0x00FFFFFFu, 0x24);
-            int p = 0; fmt_i(num, d10 / 10); for (int i = 0; num[i]; i++) info[p++] = num[i];
-            info[p++] = '.'; info[p++] = (wchar_t)('0' + (d10 % 10));
-            const wchar_t *ku = u" km  -  "; while (*ku) info[p++] = *ku++;
-            fmt_i(num, eta); for (int i = 0; num[i]; i++) info[p++] = num[i];
-            const wchar_t *mu = u" min"; while (*mu) info[p++] = *mu++;
-            info[p] = 0;
-            draw_txt(g_memdc, g_fnt_sub, 480, 46, 290, 20, info, 0x00F8BD38u, 0x24);
-            a2w(viaw, g_route_via[0] ? g_route_via : "Direct bearing", 52);
-            draw_txt(g_memdc, g_fnt_tiny, 480, 68, 290, 18, viaw, 0x00CBD5E1u, 0x24);
+            if (g_pin_pending) {
+                int dir = 0;
+                int d10 = calc_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon, &dir);
+                wchar_t info[48], num[10];
+                draw_txt(g_memdc, g_fnt_lbl, 480, 22, 290, 22, u"Pin dropped  -  Tap GO", 0x0024BFFBu, 0x24);
+                int p = 0; fmt_i(num, d10 / 10); for (int i = 0; num[i]; i++) info[p++] = num[i];
+                info[p++] = '.'; info[p++] = (wchar_t)('0' + (d10 % 10));
+                const wchar_t *ku = u" km away (straight)"; while (*ku) info[p++] = *ku++;
+                info[p] = 0;
+                draw_txt(g_memdc, g_fnt_sub, 480, 46, 290, 20, info, 0x00FFFFFFu, 0x24);
+                draw_txt(g_memdc, g_fnt_tiny, 480, 68, 290, 18, u"Tap green GO for road route", 0x00CBD5E1u, 0x24);
+            } else {
+                int dir = 0;
+                int d10 = g_route_ok ? g_route_dist_x10 : calc_dist_x10(g_gps_lat, g_gps_lon, g_dest_lat, g_dest_lon, &dir);
+                int eta = g_route_ok ? g_route_dur_min : ((d10 * 6) / (g_speed_kmh > 15 ? g_speed_kmh * 10 : 450));
+                if (eta < 1) eta = 1;
+                wchar_t dn[32], info[48], viaw[52], num[10];
+                a2w(dn, g_dest_name, 32);
+                draw_txt(g_memdc, g_fnt_lbl, 480, 22, 290, 22, dn, 0x00FFFFFFu, 0x24);
+                int p = 0; fmt_i(num, d10 / 10); for (int i = 0; num[i]; i++) info[p++] = num[i];
+                info[p++] = '.'; info[p++] = (wchar_t)('0' + (d10 % 10));
+                const wchar_t *ku = u" km  -  "; while (*ku) info[p++] = *ku++;
+                fmt_i(num, eta); for (int i = 0; num[i]; i++) info[p++] = num[i];
+                const wchar_t *mu = u" min"; while (*mu) info[p++] = *mu++;
+                info[p] = 0;
+                draw_txt(g_memdc, g_fnt_sub, 480, 46, 290, 20, info, 0x00F8BD38u, 0x24);
+                a2w(viaw, g_route_via[0] ? g_route_via : "Direct bearing", 52);
+                draw_txt(g_memdc, g_fnt_tiny, 480, 68, 290, 18, viaw, 0x00CBD5E1u, 0x24);
+            }
         } else {
-            static const wchar_t *zn[5] = { u"Z5  All India", u"Z7  N. India", u"Z10  Hisar-Delhi", u"Z12  Hisar Dist", u"Z14  Streets" };
+            static const wchar_t *zn[6] = { u"Z5  All India", u"Z7  N. India", u"Z10  Hisar-Delhi", u"Z12  Hisar Dist", u"Z13  Villages", u"Z14  Streets" };
             draw_txt(g_memdc, g_fnt_lbl, 622, 14, 162, 38, zn[g_zidx], 0x00F8BD38u, 0x25);
         }
 
@@ -969,7 +1164,7 @@ static void paint_all(H dc) {
         draw_txt(g_memdc, g_fnt_lbl, 364, 421, 110, 38, g_follow ? u"GPS Lock" : u"Follow", 0x00FFFFFFu, 0x25);
         draw_txt(g_memdc, g_fnt_lbl, 482, 421, 78,  38, u"Zoom -",   0x00FFFFFFu, 0x25);
         draw_txt(g_memdc, g_fnt_lbl, 568, 421, 78,  38, u"Zoom +",   0x00FFFFFFu, 0x25);
-        draw_txt(g_memdc, g_fnt_lbl, 654, 421, 120, 38, g_dest_on ? u"Clear" : u"Stock Nav", 0x00FFFFFFu, 0x25);
+        draw_txt(g_memdc, g_fnt_lbl, 654, 421, 120, 38, g_pin_pending ? u"GO" : (g_dest_on ? u"Clear" : u"Stock Nav"), 0x00FFFFFFu, 0x25);
     } else {
         wchar_t qw[24]; a2w(qw, g_query, 24);
         draw_txt(g_memdc, g_fnt_sub, 60, 34, 486, 44, g_qlen ? qw : u"Type city or Hisar place...", g_qlen ? 0x00FFFFFFu : 0x0094A3B8u, 0x24);
@@ -1055,14 +1250,23 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         }
         if (y >= 414) {
             if (x >= 26 && x < 118) { g_running = 0; F(iPostQuitMessage, void(*)(int))(0); return 0; }
-            if (x >= 126 && x < 244) { g_search_mode = 1; update_search(); }
-            else if (x >= 252 && x < 356) g_pin_mode = !g_pin_mode;
+            if (x >= 126 && x < 244) { g_search_mode = 1; g_pin_mode = 0; update_search(); }
+            else if (x >= 252 && x < 356) {
+                if (g_pin_pending) { g_pin_pending = 0; g_dest_on = 0; g_pin_mode = 1; }
+                else g_pin_mode = !g_pin_mode;
+            }
             else if (x >= 364 && x < 474) g_follow = !g_follow;
             else if (x >= 482 && x < 560) { if (g_zidx > 0) g_zidx--; }
-            else if (x >= 568 && x < 646) { if (g_zidx < 4) g_zidx++; }
+            else if (x >= 568 && x < 646) { if (g_zidx < 5) g_zidx++; }
             else if (x >= 654 && x < 774) {
-                if (g_dest_on) { g_dest_on = 0; g_pin_mode = 0; g_route_ok = 0; g_route_ecnt = 0; }
-                else {
+                if (g_pin_pending) {
+                    g_pin_pending = 0;
+                    compute_route();
+                    auto_frame_route();
+                } else if (g_dest_on) {
+                    g_dest_on = 0; g_pin_mode = 0; g_pin_pending = 0;
+                    g_route_ok = 0; g_route_ecnt = 0;
+                } else {
                     if (g_pak != (H)-1) { F(iCloseHandle, int(*)(H))(g_pak); g_pak = (H)-1; }
                     launch_app(u"\\Storage Card\\System\\AppMain.exe", 0);
                     g_running = 0; F(iPostQuitMessage, void(*)(int))(0);
@@ -1077,13 +1281,13 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             latlon_to_world_px(g_cam_lat, g_cam_lon, z, &cx, &cy);
             int wx = cx - SCR_W / 2 + x, wy = cy - SCR_H / 2 + y;
             world_px_to_latlon(wx, wy, z, &g_dest_lat, &g_dest_lon);
-            g_dest_on = 1; g_pin_mode = 0;
+            g_dest_on = 1; g_pin_pending = 1; g_pin_mode = 0;
+            g_route_ok = 0; g_route_ecnt = 0;
             scpy(g_dest_name, "Selected Pin", 28);
-            compute_route();
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
             return 0;
         }
-        g_dragging = 1; g_last_x = x; g_last_y = y; F(iSetCapture, H(*)(H))(h);
+        g_dragging = 1; g_did_drag = 0; g_last_x = x; g_last_y = y; F(iSetCapture, H(*)(H))(h);
         return 0;
     }
     case 0x0200:
@@ -1091,7 +1295,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
             int x = (short)(lp & 0xFFFF), y = (short)((lp >> 16) & 0xFFFF);
             int dx = x - g_last_x, dy = y - g_last_y;
             if (dx > 2 || dx < -2 || dy > 2 || dy < -2) {
-                g_follow = 0;
+                g_follow = 0; g_did_drag = 1;
                 int z = g_zooms[g_zidx], wx, wy;
                 latlon_to_world_px(g_cam_lat, g_cam_lon, z, &wx, &wy);
                 world_px_to_latlon(wx - dx, wy - dy, z, &g_cam_lat, &g_cam_lon);
@@ -1101,7 +1305,31 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         }
         return 0;
     case 0x0202:
-        if (g_dragging) { g_dragging = 0; F(iReleaseCapture, int(*)(void))(); }
+        if (g_dragging) {
+            int x = (short)(lp & 0xFFFF), y = (short)((lp >> 16) & 0xFFFF);
+            g_dragging = 0; F(iReleaseCapture, int(*)(void))();
+            if (!g_did_drag && !g_search_mode && !g_pin_mode && y < 414) {
+                U now = F(iGetTickCount, U(*)(void))();
+                int dx = x - g_last_tap_x, dy = y - g_last_tap_y;
+                if (dx < 0) dx = -dx;
+                if (dy < 0) dy = -dy;
+                if (g_last_tap_tick && (now - g_last_tap_tick) < 350u && dx < 36 && dy < 36) {
+                    /* Double-tap zooms IN centered right on the tapped spot */
+                    if (g_zidx < 5) {
+                        int z = g_zooms[g_zidx], cx, cy;
+                        latlon_to_world_px(g_cam_lat, g_cam_lon, z, &cx, &cy);
+                        world_px_to_latlon(cx - SCR_W / 2 + x, cy - SCR_H / 2 + y, z, &g_cam_lat, &g_cam_lon);
+                        g_follow = 0;
+                        g_zidx++;
+                        F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
+                    }
+                    g_last_tap_tick = 0;
+                } else {
+                    g_last_tap_tick = now;
+                    g_last_tap_x = x; g_last_tap_y = y;
+                }
+            }
+        }
         return 0;
     case 0x0113: {
         H rvc = F(iFindWindowW, H(*)(const wchar_t *, const wchar_t *))(u"RVC WND", 0);
@@ -1111,7 +1339,7 @@ static int wnd_proc(H h, U msg, U wp, int lp) {
         static int tick;
         if (!g_hidden_rvc && !g_dragging && !g_search_mode && ++tick >= 12) {
             tick = 0; poll_gps();
-            if (g_dest_on && g_has_fix) compute_route();
+            if (g_dest_on && !g_pin_pending && g_has_fix) compute_route();
             F(iInvalidateRect, int(*)(H, const RECT *, int))(h, 0, 0);
         }
         return 0;
@@ -1129,6 +1357,7 @@ int entry(H inst, H prev, const wchar_t *cmd, int show) {
     g_gps_lat = g_cam_lat = 291492; g_gps_lon = g_cam_lon = 757217;
     wcpy(g_gps_txt, u"COM4: probing...", 64);
     open_pak_init();
+    load_places_init();
     load_roads_init();
     update_search();
 
