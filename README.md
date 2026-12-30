@@ -9,15 +9,17 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 
 - **Complete USB Pack (All EXEs + UI Assets + Full 5-State Offline Maps + `KRG2` Routing):**
   **[Download `kwid-usb-pack.zip` (31.3 MB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/kwid-usb-pack.zip)**
+- **Standalone `INSTALL.EXE` v2.0 (Safe internal installer — `\Storage Card4\KWID\`):**
+  **[Download `INSTALL.EXE` (15.5 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/INSTALL.EXE)**
 - **Standalone `VIDEO.EXE` v3.2 (quick fix — replace only this EXE on USB):**
   **[Download `VIDEO.EXE` (21 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/VIDEO.EXE)**
 - **Standalone `MAP.EXE` v9.1:**
   **[Download `MAP.EXE` (49 KB)](https://raw.githubusercontent.com/Rashterdeep/kwid-wince-mod/main/dist/MAP.EXE)**
 
-> **Quick install:** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy converted videos into `KWID\VIDEO\`.
-> - Run **`KWIDHOME.EXE`** straight from USB (safest), **OR** run **`INSTALL.EXE`** to copy cleanly into **`\Storage Card4\KWID\`** (stock OS untouched).
+> **Quick install ([full guide](docs/INSTALL_GUIDE.md)):** Delete the old `KWID\` folder on your FAT32 USB stick, extract **`kwid-usb-pack.zip`** directly to the **root** of the USB stick, copy `.mp3` songs into `KWID\MUSIC\`, and copy converted videos into `KWID\VIDEO\`.
+> - Run **`INSTALL.EXE`** (v2.0) to copy cleanly into **`\Storage Card4\KWID\`** (`64 MB` of `1,849 MB` free; skips `MUSIC`/`VIDEO` and legacy `.pak` files; stock OS untouched), **OR** run **`KWIDHOME.EXE`** straight from USB.
 > - **Two-way UI switcher:** Tap **`Back to Stock`** in All Apps → raises Renault MediaNav **and** floats a small **`KWID UI`** pill at the top center (auto-hidden when reversing) so you can jump **back to custom UI in 1 tap** without modifying `AppMain.exe`.
-> - **1-tap Revert / Uninstall:** Run **`STOCK.EXE`** → tap **`UNINSTALL + BACK TO STOCK`** to delete ONLY `\Storage Card4\KWID\` and restore pure stock MediaNav.
+> - **1-tap Revert / Uninstall:** Tap **`UNINSTALL / BACK TO STOCK`** in `INSTALL.EXE` (or run **`STOCK.EXE`** directly) to delete ONLY `\Storage Card4\KWID\` and restore pure stock MediaNav.
 
 ## What's New in v11.2 (Video Playback Regression Fix!)
 
@@ -136,7 +138,7 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `VIDEO.EXE` (v3.2) | 21,504 B | `2d3265906e63ad7d67baa8e46a994e950aca7aa8dd882c8ea48a751735129a0f` |
 | `SnurkPlayer.exe` | 2,767,872 B | `71f59c2a87812729d4dade1e0bafcbda8f38c3ae9fc818c231fc8c3f76986690` |
 | `MAP.EXE` (v9.1) | 50,176 B | `e34ef2da2e672d3e9631566d7737a7613d1c075a6cee537e10e94d096f25733e` |
-| `INSTALL.EXE` | 17,408 B | `1df6be8f1e50f28b13ee87c954f62730aabd219de6b5437db0cc745551071cbe` |
+| `INSTALL.EXE` (v2.0) | 15,872 B | `0a1677bdb1bd836488d908ddb963f803c198f955db3706928a32720d1d53da6f` |
 | `STOCK.EXE` (v11.0) | 9,216 B | `267d15e6882218ee578d401fd6d485eb925fa70201346572693b2833fe29d550` |
 | `AUDIOTST.EXE` | 16,896 B | `a5c8acc73d20ca190cb55c44e67754bbddc1cbd3c05547bb4a59606d6d1de5f2` |
 | `HELLO.EXE` | 3,584 B | `8ac0640d5b95852d1b7f64c20e298a47461090d09c010fdb408af84941e9504f` |
@@ -144,7 +146,7 @@ Custom **Windows CE 6.0 (MIPS32 little-endian)** cockpit UI suite for the **Rena
 | `KWID/MAP/map_5states.kvec` (in zip) | 32,986,054 B | `fdfce3fdb17057174e7e0b22de321a26ae666f3ff09967d7398d71ac7e3eed97` |
 | `KWID/MAP/places.idx` (in zip) | 2,394,737 B | `61baa796f8e4ac0e80d07ec9b5b867715dca2944ec03c41d4be7f65b0beb1204` |
 | `KWID/MAP/routes.krg` (`KRG2`, in zip) | 10,221,778 B | `8fdb851dd90d515c38d80faff9788979ad20987c85e22c53aa6687c3590d7644` |
-| `kwid-usb-pack.zip` (complete v11.2) | 32,854,137 B | `af600d25f9240e79cf71450784c505c735fac5514e8dda76705aecf005c3990f` |
+| `kwid-usb-pack.zip` (complete v11.2) | 32,853,087 B | `74ecafa1ddd317db000bc681f2d6a762878dc2251fafc4936f4c09a4b603a588` |
 
 ## Honest Hardware Limits (`LAN5200WR2` WinCE 6.0)
 - **Touchscreen gestures:** The `LAN5200WR2` uses a **4-wire single-touch resistive screen** — hardware pinch-to-zoom and two-finger rotate are physically impossible. Use 1-finger drag, double-tap zoom-in, `Zoom -/+`, and `Pin` → `GO`.
